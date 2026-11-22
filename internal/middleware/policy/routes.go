@@ -112,9 +112,7 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 	functionPath := namespacePath + "/cfunc/functions/:name"
 	declarations = append(declarations,
 		declaration{method: http.MethodPost, path: functionPath + "/test", rule: write},
-		// Pod logs are read with the caller's own cluster credential, which
-		// this mode does not have.
-		declaration{method: http.MethodGet, path: functionPath + "/logs", rule: Rule{Category: Denied}},
+		declaration{method: http.MethodGet, path: functionPath + "/logs", rule: read},
 	)
 	cappPath := namespacePath + "/capps/:name"
 	declarations = append(declarations,
@@ -124,11 +122,9 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 		declaration{method: http.MethodPost, path: cappPath + "/rollout", rule: write},
 		declaration{method: http.MethodDelete, path: cappPath + "/rollout/strategy", rule: write},
 		declaration{method: http.MethodPost, path: cappPath + "/migrate", rule: Rule{Category: Migration, AllowedRoles: write.AllowedRoles}},
-		declaration{method: http.MethodGet, path: cappPath + "/metrics", rule: Rule{Category: Denied}},
-		declaration{method: http.MethodGet, path: cappPath + "/metrics/:metric", rule: Rule{Category: Denied}},
-		// Pods and their logs are watched with the caller's own cluster
-		// credential, which this mode does not have.
-		declaration{method: http.MethodGet, path: cappPath + "/logs", rule: Rule{Category: Denied}},
+		declaration{method: http.MethodGet, path: cappPath + "/metrics", rule: read},
+		declaration{method: http.MethodGet, path: cappPath + "/metrics/:metric", rule: read},
+		declaration{method: http.MethodGet, path: cappPath + "/logs", rule: read},
 	)
 	if metricsPath != "" {
 		if err := config.ValidateMetricsPath(metricsPath); err != nil {

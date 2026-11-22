@@ -8,7 +8,6 @@ import (
 	"github.com/dana-team/capp-backend/internal/middleware/policy"
 	"github.com/dana-team/capp-backend/internal/resources/utils"
 	"github.com/gin-gonic/gin"
-	"golang.org/x/sync/errgroup"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -16,28 +15,18 @@ import (
 // collects only permitted namespaces; Kubernetes-mode mode retains the caller's client.
 // It writes an error response and returns false if the collection fails.
 func ListAll(c *gin.Context, list client.ObjectList, options ...client.ListOption) bool {
-	if policy.Enabled(c) {
-		return policy.ListAggregate(c, list, options...)
-	}
-	k8sClient := ExtractClient(c)
-	if k8sClient == nil {
-		return false
-	}
-	if err := k8sClient.List(c.Request.Context(), list, options...); err != nil {
-		apierrors.Respond(c, err)
-		return false
-	}
-	return true
+	return policy.ListAggregate(c, list, options...)
 }
 
 // ClusterReader returns the caller's client for reads across namespaces, or
 // nil in backend-policy mode, where such reads go through ListAll only.
 func ClusterReader(c *gin.Context) client.Client {
-	if policy.Enabled(c) {
-		return nil
-	}
-	value, _ := c.Get(string(middleware.K8sClientKey))
+	value, _ := c.Get(string(middleware.AdminK8sClientKey))
 	k8sClient, _ := value.(client.Client)
+	if k8sClient == nil {
+		value, _ = c.Get(string(middleware.K8sClientKey))
+		k8sClient, _ = value.(client.Client)
+	}
 	return k8sClient
 }
 
@@ -46,22 +35,7 @@ func ClusterReader(c *gin.Context) client.Client {
 // would otherwise pay one pass over every namespace for each. It writes one
 // error response and returns false if any list fails.
 func ListAllTogether(c *gin.Context, lists ...client.ObjectList) bool {
-	if policy.Enabled(c) {
-		return policy.ListAggregates(c, lists...)
-	}
-	k8sClient := ExtractClient(c)
-	if k8sClient == nil {
-		return false
-	}
-	group, ctx := errgroup.WithContext(c.Request.Context())
-	for _, list := range lists {
-		group.Go(func() error { return k8sClient.List(ctx, list) })
-	}
-	if err := group.Wait(); err != nil {
-		apierrors.Respond(c, err)
-		return false
-	}
-	return true
+	return policy.ListAggregates(c, lists...)
 }
 
 // ExtractClient retrieves the scoped K8s client from the Gin context.

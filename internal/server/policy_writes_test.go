@@ -96,7 +96,7 @@ func testBackendPolicyCappWrites(t *testing.T, provider string) {
 				identity := newPolicyProvider(t, provider, map[string]authv1.UserInfo{"c1": {Username: user}}, nil)
 				r := policyRouter(t, identity.auth, mgr, policy.Target{Store: store, ExecutionClient: execution}, zap.NewNop())
 				group := r.Group("/api/v1/clusters/:cluster")
-				newCappsHandler(t, mgr, config.ObservabilityConfig{}).RegisterRoutes(group)
+				newCappsHandler(t, mgr).RegisterRoutes(group)
 				revisions.New(config.CappSizes{}).RegisterRoutes(group)
 				w := policyRequest(r, op.method, "/api/v1/clusters/c1/namespaces/team-a/capps/app"+op.suffix, op.body)
 				status, wantWrites := op.status, 1

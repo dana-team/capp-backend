@@ -8,11 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dana-team/capp-backend/internal/auth"
 	"github.com/dana-team/capp-backend/internal/cluster"
 	"github.com/dana-team/capp-backend/internal/desiredstate"
 	"github.com/dana-team/capp-backend/internal/desiredstate/desiredstatetest"
-	"github.com/dana-team/capp-backend/internal/middleware"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
 	"github.com/dana-team/capp-backend/internal/testutil"
 	"github.com/dana-team/capp-backend/pkg/api/drift"
@@ -30,21 +28,25 @@ func New(t testing.TB) (*tracking.Tracker, *desiredstatetest.MemoryStore) {
 	return tracking.New(store, sealer, time.Second), store
 }
 
-// Engine serves the handlers below /api/v1/clusters/:cluster for user alice.
-// Both the user and the admin client are k8sClient.
+type routeRegistrars []testutil.RouteRegistrar
+
+func (registrars routeRegistrars) RegisterRoutes(group *gin.RouterGroup) {
+	for _, registrar := range registrars {
+		registrar.RegisterRoutes(group)
+	}
+}
+
+// Engine serves the handlers through backend-policy authorization.
 func Engine(t *testing.T, k8sClient client.Client, handlers ...testutil.RouteRegistrar) *testutil.EngineHelper {
 	t.Helper()
-	engine := gin.New()
-	engine.Use(func(c *gin.Context) {
-		c.Set(string(middleware.K8sClientKey), k8sClient)
-		c.Set(string(middleware.AdminK8sClientKey), k8sClient)
-		c.Set(string(middleware.ClusterMetaKey), cluster.ClusterMeta{Name: c.Param("cluster")})
-		c.Set(string(middleware.CredentialKey), auth.ClusterCredential{ImpersonateUser: "alice"})
-	})
-	group := engine.Group("/api/v1/clusters/:cluster")
-	for _, handler := range handlers {
-		handler.RegisterRoutes(group)
-	}
+	engine := testutil.EngineWithMetadata(
+		t,
+		k8sClient,
+		cluster.ClusterMeta{Name: "c1"},
+		routeRegistrars(handlers),
+		"team-a",
+		"team-b",
+	)
 	return testutil.NewEngineHelperFrom(t, engine)
 }
 

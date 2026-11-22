@@ -3,10 +3,8 @@ package cluster
 import (
 	"context"
 	"io"
-	"sync"
 	"time"
 
-	"github.com/dana-team/capp-backend/internal/auth"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
@@ -39,23 +37,10 @@ type LogStart struct {
 	SinceTime *time.Time
 }
 
-// typedClientFor builds the typed client on the first use and reuses it,
-// because most requests never read a log and one request can read many.
-func typedClientFor(cluster *ClusterClient, cred auth.ClusterCredential) func() (kubernetes.Interface, error) {
-	return sync.OnceValues(func() (kubernetes.Interface, error) {
-		return kubernetes.NewForConfig(requestConfig(cluster, cred))
-	})
-}
-
-// PodLogsFor returns a PodLogs that reads with the caller's credential, so
-// the cluster's own RBAC decides whose logs a caller can read.
-func PodLogsFor(cluster *ClusterClient, cred auth.ClusterCredential) PodLogs {
-	typed := typedClientFor(cluster, cred)
+// PodLogsForSystem reads bounded pod logs through the backend client after
+// policy middleware has authorized the request.
+func PodLogsForSystem(clientset kubernetes.Interface) PodLogs {
 	return func(ctx context.Context, namespace, pod, container string, tailLines, limitBytes int64) (string, error) {
-		clientset, err := typed()
-		if err != nil {
-			return "", err
-		}
 		raw, err := clientset.CoreV1().Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{
 			Container:  container,
 			TailLines:  &tailLines,
@@ -65,29 +50,19 @@ func PodLogsFor(cluster *ClusterClient, cred auth.ClusterCredential) PodLogs {
 	}
 }
 
-// PodStreamFor returns a PodStream that uses the caller's credential, so the
-// cluster's own RBAC decides whose pods and logs a caller can follow.
-func PodStreamFor(cluster *ClusterClient, cred auth.ClusterCredential) PodStream {
-	return podStream{typed: typedClientFor(cluster, cred)}
+// PodStreamForSystem provides streams through the backend client after policy
+// middleware has authorized the request.
+func PodStreamForSystem(clientset kubernetes.Interface) PodStream {
+	return podStream{clientset: clientset}
 }
 
-type podStream struct {
-	typed func() (kubernetes.Interface, error)
-}
+type podStream struct{ clientset kubernetes.Interface }
 
 func (p podStream) WatchPods(ctx context.Context, namespace, labelSelector string) (watch.Interface, error) {
-	clientset, err := p.typed()
-	if err != nil {
-		return nil, err
-	}
-	return clientset.CoreV1().Pods(namespace).Watch(ctx, metav1.ListOptions{LabelSelector: labelSelector})
+	return p.clientset.CoreV1().Pods(namespace).Watch(ctx, metav1.ListOptions{LabelSelector: labelSelector})
 }
 
 func (p podStream) FollowLog(ctx context.Context, namespace, pod, container string, start LogStart) (io.ReadCloser, error) {
-	clientset, err := p.typed()
-	if err != nil {
-		return nil, err
-	}
 	opts := &corev1.PodLogOptions{
 		Container:  container,
 		Follow:     true,
@@ -98,5 +73,5 @@ func (p podStream) FollowLog(ctx context.Context, namespace, pod, container stri
 		since := metav1.NewTime(*start.SinceTime)
 		opts.SinceTime = &since
 	}
-	return clientset.CoreV1().Pods(namespace).GetLogs(pod, opts).Stream(ctx)
+	return p.clientset.CoreV1().Pods(namespace).GetLogs(pod, opts).Stream(ctx)
 }

@@ -98,29 +98,18 @@ func TestBackendPolicyExecutionAndRevocation(t *testing.T) {
 }
 
 func TestBackendPolicyDeniedAPIs(t *testing.T) {
-	var calls atomic.Int64
-	prometheus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls.Add(1); w.WriteHeader(http.StatusOK) }))
-	defer prometheus.Close()
 	mgr := &testutil.MockClusterManager{GetFn: func(string) (*cluster.ClusterClient, error) {
 		t.Error("denied API reached target resolution")
 		return nil, cluster.ErrClusterNotFound
 	}}
 	r := policyRouter(t, policyIdentity("editor"), mgr, requestpolicy.Target{ExecutionClient: &clientThatMustNotRun{t: t}}, zap.NewNop())
 	group := r.Group("/api/v1/clusters/:cluster")
-	nshandler.New(zap.NewNop()).RegisterRoutes(group)
-	newCappsHandler(t, nil, config.ObservabilityConfig{
-		Enabled:  true,
-		QueryURL: prometheus.URL,
-		Metrics:  []config.MetricsQuery{{Name: "cpu", Type: "gauge", Query: "up{$selector}", NamespaceLabel: "namespace", ObjectLabel: "capp"}},
-	}).RegisterRoutes(group)
+	nshandler.NewWithAdministration(zap.NewNop(), nil).RegisterRoutes(group)
 	for _, tt := range []struct{ method, path string }{
 		{http.MethodPost, "/namespaces"},
 		{http.MethodPut, "/namespaces/team-a"},
 		{http.MethodPatch, "/namespaces/team-a"},
 		{http.MethodDelete, "/namespaces/team-a"},
-		{http.MethodGet, "/namespaces/team-a/capps/app/metrics"},
-		{http.MethodGet, "/namespaces/team-a/capps/app/metrics/cpu"},
-		{http.MethodGet, "/namespaces/team-a/capps/app/metrics/cpu?start=1&end=2&step=1"},
 	} {
 		t.Run(tt.method+tt.path, func(t *testing.T) {
 			w := policyRequest(r, tt.method, "/api/v1/clusters/c1"+tt.path, "{}")
@@ -128,7 +117,6 @@ func TestBackendPolicyDeniedAPIs(t *testing.T) {
 			requirePolicyError(t, w, apierrors.CodeForbidden, apierrors.ReasonPolicyDenied)
 		})
 	}
-	require.Zero(t, calls.Load(), "denied API must not reach Prometheus")
 }
 
 func TestBackendPolicyTargetChanged(t *testing.T) {
@@ -224,10 +212,6 @@ func policyManager(t *testing.T, cc *cluster.ClusterClient) *testutil.MockCluste
 				return nil, cluster.ErrClusterNotFound
 			}
 			return cc, nil
-		},
-		ClientForFn: func(*cluster.ClusterClient, auth.ClusterCredential) (client.Client, error) {
-			t.Error("Kubernetes-mode client construction reached")
-			return nil, errors.New("Kubernetes-mode client")
 		},
 		IsNamespaceAllowedFn: boundary.IsNamespaceAllowed,
 	}
@@ -454,7 +438,7 @@ func TestBackendPolicyProviderRoutes(t *testing.T) {
 				{name: "unassigned aggregate", method: http.MethodGet, path: "/configmaps", user: authv1.UserInfo{Username: "bob"}, status: http.StatusOK},
 				{name: "operator creates namespace", method: http.MethodPost, path: "/namespaces", body: `{"name":"new"}`, user: authv1.UserInfo{Username: "operator", Groups: []string{"operators"}}, status: http.StatusCreated, effects: 4},
 				{name: "editor cannot administer", method: http.MethodPost, path: "/namespaces", body: `{"name":"new"}`, user: authv1.UserInfo{Username: "editor"}, status: http.StatusForbidden},
-				{name: "metrics denied", method: http.MethodGet, path: "/namespaces/team-a/capps/app/metrics", user: authv1.UserInfo{Username: "editor"}, status: http.StatusForbidden},
+				{name: "metrics disabled", method: http.MethodGet, path: "/namespaces/team-a/capps/app/metrics", user: authv1.UserInfo{Username: "editor"}, status: http.StatusNotImplemented},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					var effects atomic.Int64
@@ -503,7 +487,7 @@ func TestBackendPolicyProviderRoutes(t *testing.T) {
 					router := p.router(t, map[string]requestpolicy.Target{"c1": {Store: store, OperatorGroups: []string{"operators"}}})
 					group := router.Group("/api/v1/clusters/:cluster")
 					configmaps.New().RegisterRoutes(group)
-					newCappsHandler(t, nil, config.ObservabilityConfig{}).RegisterRoutes(group)
+					newCappsHandler(t, nil).RegisterRoutes(group)
 					admin, err := nshandler.NewAdministration(p.clients["c1"].Resources, "capp-system", nil, nil)
 					if err != nil {
 						t.Fatal(err)

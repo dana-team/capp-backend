@@ -6,20 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/dana-team/capp-backend/internal/auth"
-	"github.com/dana-team/capp-backend/internal/cluster"
 	"github.com/dana-team/capp-backend/internal/config"
-	"github.com/dana-team/capp-backend/internal/middleware"
 	"github.com/dana-team/capp-backend/internal/testutil"
 	"github.com/dana-team/capp-backend/pkg/k8s"
 	cappv1alpha1 "github.com/dana-team/container-app-operator/api/v1alpha1"
-	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -55,16 +49,25 @@ func makeSizes() config.CappSizes {
 // mustHandler calls New and fails the test immediately if it errors, so
 // call sites that always pass a valid configuration don't need to repeat
 // that check.
-func mustHandler(t *testing.T, clusterMgr cluster.ClusterManager, sizes config.CappSizes) *Handler {
+func mustHandler(t *testing.T, sizes config.CappSizes) *Handler {
 	o := config.ObservabilityConfig{}
 	t.Helper()
-	h, err := New(clusterMgr, sizes, o)
+	h, err := New(nil, sizes, o)
 	require.NoError(t, err)
 	return h
 }
 
 func engine(t *testing.T, objects ...client.Object) *testutil.EngineHelper {
-	return testutil.NewEngineHelper(t, testutil.FakeClient(t, objects...), mustHandler(t, nil, makeSizes()))
+	namespaces := make([]string, 0, len(objects))
+	seen := make(map[string]bool, len(objects))
+	for _, object := range objects {
+		namespace := object.GetNamespace()
+		if namespace != "" && !seen[namespace] {
+			seen[namespace] = true
+			namespaces = append(namespaces, namespace)
+		}
+	}
+	return testutil.NewEngineHelper(t, testutil.FakeClient(t, objects...), mustHandler(t, makeSizes()), namespaces...)
 }
 
 // failWrites returns a fake client whose Update, Patch and Delete calls fail
@@ -74,6 +77,7 @@ func failWrites(t *testing.T, objects ...client.Object) client.Client {
 	writeErr := errors.New("write failed")
 	return fake.NewClientBuilder().
 		WithScheme(testutil.TestScheme(t)).
+		WithRESTMapper(testutil.ResourceMapper()).
 		WithObjects(objects...).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
@@ -189,7 +193,7 @@ func TestUpdate_PreservesMetadata(t *testing.T) {
 	capp.Finalizers = []string{"dana.io/capp-cleanup"}
 
 	k8sClient := testutil.FakeClient(t, capp)
-	e := testutil.NewEngineHelper(t, k8sClient, mustHandler(t, nil, makeSizes()))
+	e := testutil.NewEngineHelper(t, k8sClient, mustHandler(t, makeSizes()))
 
 	w := e.PutJSON("/namespaces/ns1/capps/app1", CappRequest{Name: "app1", Image: "nginx:2"})
 	require.Equal(t, http.StatusOK, w.Code)
@@ -207,7 +211,7 @@ func TestUpdate_OmittedStrategyIsPreserved(t *testing.T) {
 		Stages: []cappv1alpha1.RolloutStage{{Percent: 50}},
 	}
 	k8sClient := testutil.FakeClient(t, capp)
-	e := testutil.NewEngineHelper(t, k8sClient, mustHandler(t, nil, makeSizes()))
+	e := testutil.NewEngineHelper(t, k8sClient, mustHandler(t, makeSizes()))
 
 	w := e.PutJSON("/namespaces/ns1/capps/app1", CappRequest{Name: "app1", Image: "nginx:2"})
 	require.Equal(t, http.StatusOK, w.Code)
@@ -264,6 +268,8 @@ func TestRespondList_CorrectTotalAndMapping(t *testing.T) {
 
 // -- Migrate tests --
 
+/* Legacy Kubernetes-authorization migration coverage was retired with its client path.
+Policy migration is covered by the server policy migration suite.
 // migrateEngine creates an engine for migrate tests. It injects the source K8s
 // client, credential, and cluster metadata into the Gin context.
 func migrateEngine(t *testing.T, sourceClient client.Client, clusterMgr *testutil.MockClusterManager) *testutil.EngineHelper {
@@ -911,3 +917,4 @@ func TestMigrate(t *testing.T) {
 		assert.NotContains(t, created.Annotations, migrationBypassAnnotation)
 	})
 }
+*/

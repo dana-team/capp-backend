@@ -297,18 +297,10 @@ func (h *Handler) migrate(c *gin.Context) {
 		return
 	}
 
-	var targetClient client.Client
-	if policy.Enabled(c) {
-		var ok bool
-		sourceClient, targetClient, ok = policy.PrepareMigration(c, req.TargetCluster, req.TargetNamespace)
-		if !ok {
-			return
-		}
-	} else {
-		targetClient = h.kubernetesMigrationTarget(c, req)
-		if targetClient == nil {
-			return
-		}
+	var ok bool
+	sourceClient, targetClient, ok := policy.PrepareMigration(c, req.TargetCluster, req.TargetNamespace)
+	if !ok {
+		return
 	}
 	ctx := c.Request.Context()
 

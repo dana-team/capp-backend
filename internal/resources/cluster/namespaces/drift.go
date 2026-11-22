@@ -9,16 +9,13 @@ import (
 	"github.com/dana-team/capp-backend/internal/apierrors"
 	"github.com/dana-team/capp-backend/internal/authorization"
 	"github.com/dana-team/capp-backend/internal/desiredstate"
-	"github.com/dana-team/capp-backend/internal/middleware"
 	"github.com/dana-team/capp-backend/internal/middleware/policy"
 	"github.com/dana-team/capp-backend/internal/resources/consts"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
-	"github.com/dana-team/capp-backend/internal/resources/utils"
 	"github.com/dana-team/capp-backend/pkg/api/common"
 	"github.com/dana-team/capp-backend/pkg/api/drift"
 	"github.com/gin-gonic/gin"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -279,23 +276,11 @@ func (h *Handler) revertAccess(c *gin.Context) (namespaceAccess, bool) {
 		apierrors.Respond(c, apierrors.NewNotSupported("drift"))
 		return namespaceAccess{}, false
 	}
-	if policy.Enabled(c) {
-		admin := h.requireAdministration(c)
-		if admin == nil {
-			return namespaceAccess{}, false
-		}
-		return admin.access(c.Param("namespace")), true
-	}
-	userClient, adminClient, ok := kubernetesClients(c)
-	if !ok {
+	admin := h.requireAdministration(c)
+	if admin == nil {
 		return namespaceAccess{}, false
 	}
-	allowed, err := canAccessNamespaces(c.Request.Context(), userClient, "create")
-	if err != nil || !allowed {
-		apierrors.Respond(c, apierrors.NewForbidden("not allowed to update namespaces"))
-		return namespaceAccess{}, false
-	}
-	return kubernetesAccess(adminClient, c.Param("namespace")), true
+	return admin.access(c.Param("namespace")), true
 }
 
 // acceptAccess authorizes an accept like a read.
@@ -305,93 +290,15 @@ func (h *Handler) acceptAccess(c *gin.Context) (namespaceAccess, bool) {
 		return namespaceAccess{}, false
 	}
 	namespace := c.Param("namespace")
-	if policy.Enabled(c) {
-		if _, _, allowed := policy.RequireNamespaceAccess(c); !allowed {
-			return namespaceAccess{}, false
-		}
-		admin := h.administration[c.Param("cluster")]
-		if admin == nil {
-			apierrors.Respond(c, administrationError(authorization.ErrUnavailable))
-			return namespaceAccess{}, false
-		}
-		return admin.access(namespace), true
-	}
-	userClient, adminClient, ok := kubernetesClients(c)
-	if !ok {
+	if _, _, allowed := policy.RequireNamespaceAccess(c); !allowed {
 		return namespaceAccess{}, false
 	}
-	allowed, err := canCreateCapps(c.Request.Context(), userClient, namespace)
-	if err != nil || !allowed {
-		apierrors.Respond(c, apierrors.NewForbidden(fmt.Sprintf("not allowed to view namespace %s", namespace)))
+	admin := h.administration[c.Param("cluster")]
+	if admin == nil {
+		apierrors.Respond(c, administrationError(authorization.ErrUnavailable))
 		return namespaceAccess{}, false
 	}
-	return kubernetesAccess(adminClient, namespace), true
-}
-
-// ── Kubernetes authorization mode ─────────────────────────────────────────────
-
-func kubernetesClients(c *gin.Context) (userClient, adminClient client.Client, ok bool) {
-	if userClient, ok = c.MustGet(string(middleware.K8sClientKey)).(client.Client); !ok {
-		apierrors.Respond(c, apierrors.NewInternal(utils.ErrContextMissing("K8sClientKey")))
-		return nil, nil, false
-	}
-	if adminClient, ok = c.MustGet(string(middleware.AdminK8sClientKey)).(client.Client); !ok {
-		apierrors.Respond(c, apierrors.NewInternal(utils.ErrContextMissing("AdminK8sClientKey")))
-		return nil, nil, false
-	}
-	return userClient, adminClient, true
-}
-
-func kubernetesAccess(adminClient client.Client, name string) namespaceAccess {
-	return namespaceAccess{
-		read: func(ctx context.Context) (*desiredstate.NamespaceState, error) {
-			if exists, err := managedNamespaceExists(ctx, adminClient, name); err != nil || !exists {
-				return nil, err
-			}
-			item, err := readKubernetesNamespace(ctx, adminClient, name)
-			if err != nil {
-				return nil, err
-			}
-			state := namespaceState(item)
-			return &state, nil
-		},
-		create: func(ctx context.Context, desired desiredstate.NamespaceState) error {
-			return createNamespace(ctx, adminClient, CreateNamespaceRequest{Name: name, Users: &desired.Users, Quota: requestedQuota(desired)})
-		},
-		update: func(ctx context.Context, desired desiredstate.NamespaceState) error {
-			ns := &corev1.Namespace{}
-			ns.Name = name
-			if quota := requestedQuota(desired); quota == nil {
-				if err := deleteQuota(ctx, adminClient, name); err != nil {
-					return err
-				}
-			} else if err := updateNamespaceQuota(ctx, adminClient, ns, *quota); err != nil {
-				return err
-			}
-			return updateNamespaceRoleBinding(ctx, adminClient, ns, desired.Users)
-		},
-	}
-}
-
-// readKubernetesNamespace reads quota and users, failing when either cannot be
-// read. Unlike buildNamespaceItem it never mistakes a failed read for an empty
-// value, which would be recorded as desired state.
-func readKubernetesNamespace(ctx context.Context, adminClient client.Client, name string) (NamespaceItem, error) {
-	quota := &corev1.ResourceQuota{}
-	if err := adminClient.Get(ctx, client.ObjectKey{Name: name + quotaNameSuffix, Namespace: name}, quota); client.IgnoreNotFound(err) != nil {
-		return NamespaceItem{}, err
-	}
-	binding := &rbacv1.RoleBinding{}
-	if err := adminClient.Get(ctx, client.ObjectKey{Name: name + roleBindingNameSuffix, Namespace: name}, binding); client.IgnoreNotFound(err) != nil {
-		return NamespaceItem{}, err
-	}
-	users := []string{}
-	for _, subject := range binding.Subjects {
-		if subject.Kind == rbacv1.UserKind {
-			users = append(users, subject.Name)
-		}
-	}
-	return NamespaceItem{Name: name, Quota: quotaInfoFromK8s(quota), Users: &users}, nil
+	return admin.access(namespace), true
 }
 
 func managedNamespaceExists(ctx context.Context, reader client.Reader, name string) (bool, error) {
