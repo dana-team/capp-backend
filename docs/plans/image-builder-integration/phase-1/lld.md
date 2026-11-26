@@ -26,9 +26,9 @@ Add an optional `spec.imageUpdate` object. Its presence enables tracking for exa
 | `semver.range` | Optional `Masterminds/semver` constraint. Mutually exclusive with `tag`; selects the highest matching registry tag. |
 | `semver.prefix` | Optional prefix removed before SemVer evaluation, such as `v`. |
 
-Exactly one of `tag` or `semver` is required. An exact tag is resolved on every poll; a SemVer constraint supports comparators, `~`, `^`, and wildcards. It excludes tags that do not parse after prefix removal and prereleases unless the constraint explicitly includes one. The operator updates only `containerName` and writes `<repository>@<digest>`.
+Exactly one of `tag` or `semver` is required. An exact tag is resolved on every poll; a SemVer constraint supports comparators, `~`, `^`, and wildcards. It excludes tags that do not parse after prefix removal and prereleases unless the constraint explicitly includes one. The operator overlays `<repository>@<digest>` only for `containerName` while deriving the Knative Service template; it does not write the resolved image to the Capp spec.
 
-`credentialsSecretRef` is not injected into the workload. Image pulling relies on the existing `imagePullSecrets` or default ServiceAccount configuration. Removing `spec.imageUpdate` stops tracking and leaves the current digest-pinned workload image unchanged. A Capp with no matching named container or invalid selection fields is rejected at admission.
+The configured container image remains required user-owned fallback intent. `credentialsSecretRef` is not injected into the workload. Image pulling relies on the existing `imagePullSecrets` or default ServiceAccount configuration. Removing `spec.imageUpdate` stops tracking and uses the fallback image again. To retain the last resolved image, the user updates the fallback image to that digest in the same Capp update that removes tracking. A Capp with no matching named container, no fallback image, or invalid selection fields is rejected at admission.
 
 #### Capp image-update acceptance cases
 
@@ -37,7 +37,7 @@ Exactly one of `tag` or `semver` is required. An exact tag is resolved on every 
 - An unchanged resolved digest creates no revision.
 - A Capp with multiple containers updates only the configured `containerName`.
 - A registry lookup can succeed while the existing workload pull configuration makes the rollout fail.
-- An untracked Capp and a Capp with tracking removed retain existing behavior.
+- An untracked Capp uses its configured image, and removing tracking restores that configured fallback image.
 
 ### Platform polling configuration
 
@@ -55,17 +55,19 @@ The operator watches `CappConfig` updates and requeues tracked Capps so an inter
 
 ### Reconciliation and status
 
-On a configuration change and each poll, the operator reads the referenced Secret, discovers the selected tag, resolves its manifest digest, and compares `<repository>@<digest>` with the named container's current image. A mismatch updates that container; a match does not create a revision. Registry, trust, credential, selection, and resolution failures leave the workload image unchanged and schedule a retry.
+On a configuration change and each poll, the operator reads the referenced Secret, discovers the selected tag, resolves its manifest digest, and compares `<repository>@<digest>` with the named container's effective derived image. A mismatch updates that container in the derived Knative Service template; a match does not create a revision. Registry, trust, credential, selection, and resolution failures leave the Capp spec and workload image unchanged and schedule a retry.
 
 #### Reconciliation and status contract
 
-Add `status.imageUpdate` with `selectedTag`, `resolvedDigest`, `lastObservedTime`, and `conditions`. Its `ImageUpdateResolved` condition is `True` with reason `Resolved` after a successful lookup; it is `False` with one of `CredentialNotFound`, `RegistryUnauthorized`, `RegistryUnavailable`, `NoMatchingTag`, or `ManifestNotFound` otherwise. Messages must not contain Secret data.
+Add `status.imageUpdate` with `selectedTag`, `resolvedDigest`, `lastObservedTime`, and `conditions`. Its `ImageUpdateResolved` condition is `True` with reason `Resolved` after a successful lookup; it is `False` with one of `CredentialNotFound`, `CredentialInvalid`, `RegistryUnauthorized`, `RegistryUnavailable`, `NoMatchingTag`, or `ManifestNotFound` otherwise. Messages must not contain Secret data.
+
+`CredentialInvalid` covers a Secret with the wrong type, missing `.dockerconfigjson` key, invalid Docker configuration, or no credential matching the configured registry host. `RegistryUnauthorized` means the registry rejected an applicable credential.
 
 Existing Capp `Available` and `RolloutSucceeded` conditions remain the deployment outcome; `ImageUpdateResolved` reports registry observation only. The operator records a selected tag and digest after successful resolution even when the subsequent rollout is unhealthy.
 
 #### Reconciliation and status acceptance cases
 
-- Missing or unauthorized credentials report the corresponding condition reason without changing the workload image.
+- Missing, malformed, or unauthorized credentials report the corresponding condition reason without changing the workload image.
 - No SemVer candidate reports `NoMatchingTag` without changing the workload image.
 - A resolved digest is recorded before the existing rollout controller reports the new revision outcome.
 - A rollout failure does not erase the resolved tag or digest.
