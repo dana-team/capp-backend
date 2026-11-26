@@ -18,7 +18,7 @@
 
 - Add the API types and kubebuilder markers, preserving the distinction between omitted and empty user values; use CRD defaulting to persist the effective five-minute polling interval for users and tools.
 - Extend the existing admission path for cross-field selection, named-container validation with a non-empty fallback image, and a repository with an explicit registry host but no tag or digest, preventing ambiguous external-registry access; model the credential as a same-namespace name-only reference without an ownership-label restriction, preserving Secret isolation and user credential ownership; defer Secret availability and shape, registry access, and post-admission Secret changes to reconciliation.
-- Regenerate deepcopy and CRD artifacts, propagate them to the Helm chart, and add a complete sample and user-guide coverage.
+- Regenerate deepcopy and CRD artifacts, propagate them to the Helm chart, and add user-guide coverage.
 
 **Done when:**
 
@@ -34,7 +34,7 @@
 - `semver.prefix` is a literal, case-sensitive leading string, avoiding pattern-matching ambiguity during tag selection.
 - Exact-tag tracking accepts any valid OCI tag, including mutable release channels such as `stable`, `latest`, and `main`.
 - Admission accepts standard repositories with an explicit registry host, optional port, and nested paths, and rejects an empty `imageUpdate.containerName`, a `containerName` absent from the template or without a fallback image, a repository without an explicit registry host or with a tag or digest, an empty credential reference, and every invalid `tag`/`semver` combination.
-- Generated CRDs, Helm CRDs, samples, and the user guide describe the supported configuration, its credential boundary, and the separate registry-observation versus rollout conditions.
+- Generated CRDs, Helm CRDs, and the user guide describe the supported configuration, its credential boundary, and the separate registry-observation versus rollout conditions.
 
 ### T02 — Resolve a selected registry image deterministically
 
