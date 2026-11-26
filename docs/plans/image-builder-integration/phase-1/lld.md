@@ -1,0 +1,75 @@
+# Container App Operator image updater contracts
+
+## Goal and scope
+
+Define the Phase 1 Capp and CappConfig contracts for polling one tracked container, selecting an image tag, and deploying its resolved digest. Multi-container tracking is out of scope.
+
+**Delivery phase:** [Image builder integration delivery plan](../plan.md) — 1: Container App Operator image updater
+
+**Architecture:** [Phase 1 HLD](hld.md#architecture)
+
+
+## Deliverables
+
+### Capp image-update contract
+
+Add an optional `spec.imageUpdate` object. Its presence enables tracking for exactly one named container; omitting it preserves current Capp image behavior.
+
+#### Capp image-update contract
+
+| Field | Contract |
+|-------|----------|
+| `containerName` | Required. Names one container in `spec.configurationSpec.template.spec.containers`. |
+| `repository` | Required registry repository, without a tag or digest. |
+| `credentialsSecretRef` | Required same-namespace reference to a user-supplied `kubernetes.io/dockerconfigjson` Secret. |
+| `tag` | Optional exact tag, such as `stable`. Mutually exclusive with `semver`. |
+| `semver.range` | Optional SemVer range. Mutually exclusive with `tag`; selects the highest matching registry tag. |
+| `semver.prefix` | Optional prefix removed before SemVer evaluation, such as `v`. |
+
+Exactly one of `tag` or `semver` is required. An exact tag is resolved on every poll; a SemVer range excludes tags that do not parse after prefix removal. The operator updates only `containerName` and writes `<repository>@<digest>`.
+
+Removing `spec.imageUpdate` stops tracking and leaves the current digest-pinned workload image unchanged. A Capp with no matching named container or invalid selection fields is rejected at admission.
+
+#### Capp image-update acceptance cases
+
+- An exact tag rolls out a new revision when its resolved digest changes.
+- A SemVer range selects the highest matching tag and rolls out when that tag or its digest changes.
+- An unchanged resolved digest creates no revision.
+- A Capp with multiple containers updates only the configured `containerName`.
+- An untracked Capp and a Capp with tracking removed retain existing behavior.
+
+### Platform polling configuration
+
+Add `spec.imageUpdate.pollInterval` to the singleton `CappConfig`. It is the sole polling interval for all tracked Capps in the cluster; Capps cannot override it. CRD validation requires at least one minute, and the field defaults to five minutes when omitted for compatibility with existing `CappConfig` objects.
+
+#### Platform polling configuration contract
+
+The operator watches `CappConfig` updates and requeues tracked Capps so an interval change takes effect without restart. It reads the existing singleton through `GetCappConfig`; no new configuration resource is introduced.
+
+#### Platform polling configuration acceptance cases
+
+- An omitted interval uses the five-minute default.
+- An interval below one minute is rejected at admission.
+- Changing the interval changes the next scheduled reconciliation for tracked Capps.
+
+### Reconciliation and status
+
+On a configuration change and each poll, the operator reads the referenced Secret, discovers the selected tag, resolves its manifest digest, and compares the result with the last deployed selection. Registry, trust, credential, selection, and resolution failures leave the workload image unchanged and schedule a retry.
+
+#### Reconciliation and status contract
+
+Add `status.imageUpdate` with `selectedTag`, `resolvedDigest`, `lastObservedTime`, and an `ImageUpdateResolved` condition. The condition is `True` with reason `Resolved` after a successful lookup; it is `False` with one of `CredentialNotFound`, `RegistryUnauthorized`, `RegistryUnavailable`, `NoMatchingTag`, or `ManifestNotFound` otherwise. Messages must not contain Secret data.
+
+Existing Capp `Available` and `RolloutSucceeded` conditions remain the deployment outcome; `ImageUpdateResolved` reports registry observation only. The operator records a selected tag and digest after successful resolution even when the subsequent rollout is unhealthy.
+
+#### Reconciliation and status acceptance cases
+
+- Missing or unauthorized credentials report the corresponding condition reason without changing the workload image.
+- No SemVer candidate reports `NoMatchingTag` without changing the workload image.
+- A resolved digest is recorded before the existing rollout controller reports the new revision outcome.
+- A rollout failure does not erase the resolved tag or digest.
+
+## Assumptions
+
+- The registry supports tag listing and manifest resolution by tag.
+- Existing Capp rollout behavior creates a revision when the named container image changes.
