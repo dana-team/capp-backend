@@ -346,6 +346,11 @@ func membershipRouter(t *testing.T, storage client.Client, user string, logger *
 
 func membershipRouterWithStore(t *testing.T, storage client.Client, user string, logger *zap.Logger, before gin.HandlerFunc, store *authorization.Store, allowedNamespaces ...string) *gin.Engine {
 	t.Helper()
+	return membershipRouterWith(t, storage, user, logger, before, store, nil, allowedNamespaces...)
+}
+
+func membershipRouterWith(t *testing.T, storage client.Client, user string, logger *zap.Logger, before gin.HandlerFunc, store *authorization.Store, serviceMonitor *ServiceMonitorOptions, allowedNamespaces ...string) *gin.Engine {
+	t.Helper()
 	boundary, boundaryErr := cluster.New(nil, nil, zap.NewNop())
 	require.NoError(t, boundaryErr)
 	admin, err := NewAdministration(storage, "capp-system", nil, []string{"system:"})
@@ -366,7 +371,7 @@ func membershipRouterWithStore(t *testing.T, storage client.Client, user string,
 	if before != nil {
 		r.Use(before)
 	}
-	h := NewWithAdministration(logger, map[string]*Administration{"c1": admin})
+	h := NewWithAdministration(logger, map[string]*Administration{"c1": admin}).WithServiceMonitor(serviceMonitor)
 	group := r.Group("/api/v1/clusters/:cluster")
 	h.RegisterRoutes(group)
 	return r

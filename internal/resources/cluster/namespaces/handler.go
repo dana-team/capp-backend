@@ -28,6 +28,7 @@ import (
 type Handler struct {
 	logger         *zap.Logger
 	administration map[string]*Administration
+	serviceMonitor *ServiceMonitorOptions
 }
 
 // New returns a ready-to-use namespace Handler.

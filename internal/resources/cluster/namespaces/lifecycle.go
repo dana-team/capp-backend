@@ -22,7 +22,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const stepQuotaSaved = "quotaSaved"
+const (
+	stepQuotaSaved      = "quotaSaved"
+	stepPolicySaved     = "policySaved"
+	stepMembershipSaved = "membershipSaved"
+)
 
 // namespaceOperation records request outcomes and acknowledged writes, not cache
 // convergence. Failed requests retain successful resources for explicit inspection
@@ -73,6 +77,13 @@ func (h *Handler) createManagedNamespace(c *gin.Context) {
 	if err := admin.client.Create(c.Request.Context(), policy); err != nil {
 		progress.respondError(c, err)
 		return
+	}
+	if h.serviceMonitor != nil {
+		progress.completed = append(progress.completed, stepPolicySaved)
+		if err := h.serviceMonitor.ensure(c.Request.Context(), admin.client, ns.Name); err != nil {
+			progress.respondError(c, serviceMonitorFailure(ns.Name, err))
+			return
+		}
 	}
 	progress.succeeded = true
 	item := admin.policyNamespaceItem(ns, policy)

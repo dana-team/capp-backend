@@ -158,11 +158,13 @@ func New(
 		resourceGroup.Use(middleware.Cluster(clusterMgr))
 	}
 	if cfg.Resources.Namespaces.Enabled {
+		var handler *namespaces.Handler
 		if authorization != nil {
-			registry.Register(namespaces.NewWithAdministration(logger, authorization.administration))
+			handler = namespaces.NewWithAdministration(logger, authorization.administration)
 		} else {
-			registry.Register(namespaces.New(logger))
+			handler = namespaces.New(logger)
 		}
+		registry.Register(handler.WithServiceMonitor(serviceMonitorOptions(cfg.Resources.Namespaces.ServiceMonitor)))
 	}
 	registry.Mount(resourceGroup)
 
@@ -273,4 +275,13 @@ func cappSizes(sizes config.CappSizes) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.JSON(http.StatusOK, sizes)
 	}
+}
+
+// serviceMonitorOptions returns the ServiceMonitor that namespace create
+// writes, or nil when it is off.
+func serviceMonitorOptions(cfg config.NamespaceServiceMonitorConfig) *namespaces.ServiceMonitorOptions {
+	if !cfg.Enabled {
+		return nil
+	}
+	return &namespaces.ServiceMonitorOptions{Port: cfg.Port, Path: cfg.Path, Interval: cfg.Interval, Labels: cfg.Labels}
 }

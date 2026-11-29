@@ -16,9 +16,13 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/golang-jwt/jwt/v5"
 	imagename "github.com/google/go-containerregistry/pkg/name"
+	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/promql/parser"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/api/validation"
+	metav1validation "k8s.io/apimachinery/pkg/apis/meta/v1/validation"
+	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 )
 
 // validAuthModes is the set of accepted values for AuthConfig.Mode.
@@ -61,6 +65,7 @@ func Validate(cfg *Config) error {
 	errs = append(errs, validateGitOps(&cfg.GitOps)...)
 	errs = append(errs, validateObservability(&cfg.Resources.Observability, len(cfg.Clusters))...)
 	errs = append(errs, validateCfunc(&cfg.Resources.Cfunc)...)
+	errs = append(errs, validateNamespaceServiceMonitor(&cfg.Resources.Namespaces)...)
 	if cfg.Resources.Capps.Enabled && cfg.Resources.Capps.MaxLogStreams < 1 {
 		errs = append(errs, fmt.Errorf("resources.capps.maxLogStreams must be 1 or greater, got %d", cfg.Resources.Capps.MaxLogStreams))
 	}
@@ -1004,6 +1009,31 @@ func validatePassthroughReviewer(index int, credential CredentialConfig) []error
 		if inline.Insecure {
 			errs = append(errs, fmt.Errorf("%s.inline.insecure must be false for backend-policy passthrough", prefix))
 		}
+	}
+	return errs
+}
+
+// validateNamespaceServiceMonitor checks the ServiceMonitor that namespace
+// create writes, so a bad setting fails startup instead of every create.
+func validateNamespaceServiceMonitor(n *NamespacesConfig) []error {
+	sm := n.ServiceMonitor
+	if !n.Enabled || !sm.Enabled {
+		return nil
+	}
+	var errs []error
+	if msgs := k8svalidation.IsValidPortName(sm.Port); len(msgs) != 0 {
+		errs = append(errs, fmt.Errorf("resources.namespaces.serviceMonitor.port %q is not a valid port name: %s", sm.Port, strings.Join(msgs, "; ")))
+	}
+	if !strings.HasPrefix(sm.Path, "/") {
+		errs = append(errs, fmt.Errorf("resources.namespaces.serviceMonitor.path must start with /, got %q", sm.Path))
+	}
+	if sm.Interval != "" {
+		if d, err := model.ParseDuration(sm.Interval); err != nil || d <= 0 {
+			errs = append(errs, fmt.Errorf("resources.namespaces.serviceMonitor.interval %q is not a positive Prometheus duration", sm.Interval))
+		}
+	}
+	if fieldErrs := metav1validation.ValidateLabels(sm.Labels, field.NewPath("resources.namespaces.serviceMonitor.labels")); len(fieldErrs) != 0 {
+		errs = append(errs, fieldErrs.ToAggregate())
 	}
 	return errs
 }

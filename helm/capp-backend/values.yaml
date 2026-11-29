@@ -125,6 +125,21 @@ config:
   resources:
     namespaces:
       enabled: true
+      # A Prometheus Operator ServiceMonitor written into every namespace the
+      # API creates. It selects the Knative private Services
+      # (networking.internal.knative.dev/serviceType=Private), one per revision,
+      # and scrapes their queue-proxy metrics port. Needs the monitoring.coreos.com
+      # CRDs and get/create/update on servicemonitors for the cluster credential.
+      # PUT of a namespace writes it when missing (also for older namespaces).
+      serviceMonitor:
+        enabled: false
+        port: http-usermetric
+        path: /metrics
+        # Prometheus duration; empty uses the Prometheus default.
+        interval: ""
+        # Labels on the ServiceMonitor, e.g. to match the Prometheus
+        # serviceMonitorSelector. Config file only, no env override.
+        labels: {}
     capps:
       enabled: true
       # Capp log streams one replica serves at a time (each follows up to

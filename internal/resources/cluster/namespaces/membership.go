@@ -72,6 +72,14 @@ func (h *Handler) updateManagedNamespace(c *gin.Context) {
 		progress.respondError(c, err)
 		return
 	}
+	// PUT also repairs a ServiceMonitor that a failed create left out.
+	if h.serviceMonitor != nil && c.Request.Method == http.MethodPut {
+		progress.completed = append(progress.completed, stepMembershipSaved)
+		if err := h.serviceMonitor.ensure(c.Request.Context(), admin.client, proposal.namespace.Name); err != nil {
+			progress.respondError(c, serviceMonitorFailure(proposal.namespace.Name, err))
+			return
+		}
+	}
 	progress.policy = proposal.policy
 	progress.succeeded = true
 	policy := proposal.policy

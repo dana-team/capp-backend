@@ -25,6 +25,11 @@ rules:
   - apiGroups: [""]
     resources: ["resourcequotas"]
     verbs: ["get", "create", "update"]
+  {{- if (dig "resources" "namespaces" "serviceMonitor" "enabled" false .Values.config) }}
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["servicemonitors"]
+    verbs: ["get", "create", "update"]
+  {{- end }}
   {{- if (dig "resources" "cfunc" "enabled" false .Values.config) }}
   - apiGroups: ["fission.io"]
     resources: ["environments"]

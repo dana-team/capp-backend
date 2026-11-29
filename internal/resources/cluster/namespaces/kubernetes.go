@@ -236,6 +236,10 @@ func (h *Handler) createKubernetes(c *gin.Context) {
 		apierrors.Respond(c, err)
 		return
 	}
+	if err := h.serviceMonitor.ensure(c.Request.Context(), adminClient, ns.Name); err != nil {
+		apierrors.Respond(c, serviceMonitorFailure(ns.Name, err))
+		return
+	}
 
 	item := buildNamespaceItem(c.Request.Context(), adminClient, ns.Name, string(corev1.NamespaceActive))
 	item.CanEdit = true
@@ -284,6 +288,14 @@ func (h *Handler) updateKubernetes(c *gin.Context) {
 	if req.Users != nil {
 		if err := updateNamespaceRoleBinding(c.Request.Context(), adminClient, ns, *req.Users); err != nil {
 			apierrors.Respond(c, err)
+			return
+		}
+	}
+
+	// PUT also repairs a ServiceMonitor that a failed create left out.
+	if ns.Labels[consts.ManagedNameSpaceLabelKey] == consts.ManagedLabelValue {
+		if err := h.serviceMonitor.ensure(c.Request.Context(), adminClient, ns.Name); err != nil {
+			apierrors.Respond(c, serviceMonitorFailure(ns.Name, err))
 			return
 		}
 	}

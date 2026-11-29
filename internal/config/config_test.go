@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -1360,6 +1361,59 @@ func TestValidatePassthroughReviewerTrust(t *testing.T) {
 					t.Fatalf("Validate(legacy %s) = %v, want unchanged acceptance", tc.name, err)
 				}
 			}
+		})
+	}
+}
+
+func TestLoad_NamespaceServiceMonitor(t *testing.T) {
+	cfg, err := Load("")
+	require.NoError(t, err)
+	sm := cfg.Resources.Namespaces.ServiceMonitor
+	assert.False(t, sm.Enabled, "off by default")
+	assert.Equal(t, "http-usermetric", sm.Port)
+	assert.Equal(t, "/metrics", sm.Path)
+	assert.Empty(t, sm.Interval)
+	assert.True(t, cfg.Resources.Namespaces.Enabled, "the toggle still loads next to it")
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	data := "resources:\n  namespaces:\n    serviceMonitor:\n      enabled: true\n      labels:\n        Release: prometheus\n        app.kubernetes.io/part-of: monitoring\n"
+	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+	cfg, err = Load(path)
+	require.NoError(t, err)
+	assert.True(t, cfg.Resources.Namespaces.ServiceMonitor.Enabled)
+	assert.Equal(t, map[string]string{"Release": "prometheus", "app.kubernetes.io/part-of": "monitoring"},
+		cfg.Resources.Namespaces.ServiceMonitor.Labels, "label keys keep their case and dots")
+}
+
+func TestValidate_NamespaceServiceMonitor(t *testing.T) {
+	valid := NamespaceServiceMonitorConfig{Enabled: true, Port: "http-usermetric", Path: "/metrics", Interval: "30s", Labels: map[string]string{"release": "prometheus"}}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*NamespaceServiceMonitorConfig)
+		want   string
+	}{
+		{"valid", func(*NamespaceServiceMonitorConfig) {}, ""},
+		{"empty port", func(c *NamespaceServiceMonitorConfig) { c.Port = "" }, "serviceMonitor.port"},
+		{"numeric port", func(c *NamespaceServiceMonitorConfig) { c.Port = "9091" }, "serviceMonitor.port"},
+		{"relative path", func(c *NamespaceServiceMonitorConfig) { c.Path = "metrics" }, "serviceMonitor.path"},
+		{"bad interval", func(c *NamespaceServiceMonitorConfig) { c.Interval = "soon" }, "serviceMonitor.interval"},
+		{"zero interval", func(c *NamespaceServiceMonitorConfig) { c.Interval = "0s" }, "serviceMonitor.interval"},
+		{"bad label", func(c *NamespaceServiceMonitorConfig) { c.Labels = map[string]string{"bad key!": "x"} }, "serviceMonitor.labels"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := passthroughConfig()
+			cfg.Resources.Namespaces = NamespacesConfig{ResourceToggle: ResourceToggle{Enabled: true}, ServiceMonitor: valid}
+			cfg.Resources.Namespaces.ServiceMonitor.Labels = maps.Clone(valid.Labels)
+			tc.mutate(&cfg.Resources.Namespaces.ServiceMonitor)
+			err := Validate(cfg)
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+
+			cfg.Resources.Namespaces.ServiceMonitor.Enabled = false
+			assert.NoError(t, Validate(cfg), "unused when the ServiceMonitor is off")
 		})
 	}
 }

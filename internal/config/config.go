@@ -309,15 +309,48 @@ type CappsConfig struct {
 	MaxLogStreams int `mapstructure:"maxLogStreams"`
 }
 
+// NamespacesConfig is the namespaces handler's toggle plus what it creates in
+// each namespace besides the quota and the access binding.
+type NamespacesConfig struct {
+	ResourceToggle `mapstructure:",squash"`
+	// ServiceMonitor makes namespace create (and PUT, which repairs a missing
+	// one) write a Prometheus Operator ServiceMonitor that scrapes the
+	// Knative private Services of the namespace.
+	ServiceMonitor NamespaceServiceMonitorConfig `mapstructure:"serviceMonitor"`
+}
+
+// NamespaceServiceMonitorConfig describes the ServiceMonitor written into
+// every namespace the API creates. It selects the Services labelled
+// networking.internal.knative.dev/serviceType=Private, which Knative creates
+// for every revision and which expose the queue-proxy metrics ports.
+type NamespaceServiceMonitorConfig struct {
+	// Enabled turns the ServiceMonitor on. The cluster then needs the
+	// monitoring.coreos.com/v1 CRDs. Default: false.
+	Enabled bool `mapstructure:"enabled"`
+	// Port is the name of the Service port to scrape. Default:
+	// http-usermetric (queue-proxy, 9091).
+	Port string `mapstructure:"port"`
+	// Path is the HTTP path of the metrics. Default: /metrics.
+	Path string `mapstructure:"path"`
+	// Interval is the scrape interval, a Prometheus duration such as 30s.
+	// Empty uses the Prometheus default.
+	Interval string `mapstructure:"interval"`
+	// Labels are set on the ServiceMonitor, typically to match the
+	// serviceMonitorSelector of the Prometheus that should pick it up.
+	// Read from the config file only (no env override): Viper splits a
+	// key such as app.kubernetes.io/part-of on its dots.
+	Labels map[string]string `mapstructure:"-"`
+}
+
 // ResourcesConfig is a collection of per-resource feature flags.
 // Disabling a resource removes its routes entirely at startup — no 404s,
 // no handler overhead.
 type ResourcesConfig struct {
-	Namespaces    ResourceToggle `mapstructure:"namespaces"`
-	Capps         CappsConfig    `mapstructure:"capps"`
-	Capprevisions ResourceToggle `mapstructure:"capprevisions"`
-	Configmaps    ResourceToggle `mapstructure:"configmaps"`
-	Secrets       ResourceToggle `mapstructure:"secrets"`
+	Namespaces    NamespacesConfig `mapstructure:"namespaces"`
+	Capps         CappsConfig      `mapstructure:"capps"`
+	Capprevisions ResourceToggle   `mapstructure:"capprevisions"`
+	Configmaps    ResourceToggle   `mapstructure:"configmaps"`
+	Secrets       ResourceToggle   `mapstructure:"secrets"`
 
 	// Observability configures the Capp metrics endpoints served by the
 	// capps handler. It is not a handler toggle of its own.
@@ -688,6 +721,7 @@ func Load(path string) (*Config, error) {
 	// names are case-sensitive. Recover the original key casing from the raw
 	// decoded file, but take each value from the unmarshalled map so that
 	// CAPP_RESOURCES_OBSERVABILITY_LABELS_<KEY> overrides still apply.
+	cfg.Resources.Namespaces.ServiceMonitor.Labels = rawStringMap(raw, "resources.namespaces.serviceMonitor.labels")
 	if labels := rawStringMap(raw, "resources.observability.labels"); labels != nil {
 		merged := cfg.Resources.Observability.Labels
 		for key := range labels {
@@ -862,6 +896,10 @@ func setDefaults(v *viper.Viper) {
 
 	// Resources — all enabled by default
 	v.SetDefault("resources.namespaces.enabled", true)
+	v.SetDefault("resources.namespaces.serviceMonitor.enabled", false)
+	v.SetDefault("resources.namespaces.serviceMonitor.port", "http-usermetric")
+	v.SetDefault("resources.namespaces.serviceMonitor.path", "/metrics")
+	v.SetDefault("resources.namespaces.serviceMonitor.interval", "")
 	v.SetDefault("resources.capps.enabled", true)
 	v.SetDefault("resources.capps.maxLogStreams", 100)
 	v.SetDefault("resources.capprevisions.enabled", true)

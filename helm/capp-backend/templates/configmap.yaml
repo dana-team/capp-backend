@@ -113,6 +113,18 @@ data:
     resources:
       namespaces:
         enabled: {{ .Values.config.resources.namespaces.enabled }}
+        {{- $sm := dig "resources" "namespaces" "serviceMonitor" dict .Values.config }}
+        {{- if $sm.enabled }}
+        serviceMonitor:
+          enabled: true
+          port: {{ $sm.port | default "http-usermetric" | quote }}
+          path: {{ $sm.path | default "/metrics" | quote }}
+          interval: {{ $sm.interval | default "" | quote }}
+          {{- with $sm.labels }}
+          labels:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
       capps:
         enabled: {{ .Values.config.resources.capps.enabled }}
         maxLogStreams: {{ .Values.config.resources.capps.maxLogStreams | default 100 }}

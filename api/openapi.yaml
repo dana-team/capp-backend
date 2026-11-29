@@ -2480,6 +2480,11 @@ paths:
         body name. Writes namespace, optional quota, then initial policy. Successful
         persistence does not imply observation by every replica or execution RBAC.
         Partial failures report completed steps; inspect GET and recover via PUT.
+        When `resources.namespaces.serviceMonitor.enabled` is set, both modes then
+        write the ServiceMonitor `knative-private-services`, which scrapes the
+        Knative private Services of the namespace. Its failure is a 500 after the
+        rest is saved (409 when an object of that name is not backend-managed); a
+        PUT of the namespace writes it.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
       requestBody:
@@ -2562,6 +2567,9 @@ paths:
         Quota decreases below usage are rejected. Validate before effects, save quota
         before membership, and report completed steps on partial failure. Policy
         revision/ownership/UID/immutable-data conflicts return 409 without retries.
+        With `resources.namespaces.serviceMonitor.enabled`, PUT (not PATCH) of a
+        managed namespace also creates or restores the `knative-private-services`
+        ServiceMonitor, last.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
