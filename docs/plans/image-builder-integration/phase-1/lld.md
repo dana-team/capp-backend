@@ -13,7 +13,7 @@ Define the Phase 1 Capp and CappConfig contracts for polling one tracked contain
 
 ### Capp image-update contract
 
-Add an optional `spec.imageUpdate` object. Its presence enables tracking for exactly one named container; omitting it preserves current Capp image behavior.
+Add an optional `spec.imageUpdate` object. Its presence enables tracked-image mode for exactly one named container; omitting it preserves static-image mode.
 
 #### Capp image-update contract
 
@@ -28,7 +28,7 @@ Add an optional `spec.imageUpdate` object. Its presence enables tracking for exa
 
 Exactly one of `tag` or `semver` is required. An exact tag is resolved on every poll; a SemVer constraint supports comparators, `~`, `^`, and wildcards. It excludes tags that do not parse after prefix removal and prereleases unless the constraint explicitly includes one. The operator overlays `<repository>@<digest>` only for `containerName` while deriving the Knative Service template; it does not write the resolved image to the Capp spec.
 
-The configured container image remains required user-owned fallback intent. `credentialsSecretRef` is not injected into the workload. Image pulling relies on the existing `imagePullSecrets` or default ServiceAccount configuration. Removing `spec.imageUpdate` stops tracking and uses the fallback image again. To retain the last resolved image, the user updates the fallback image to that digest in the same Capp update that removes tracking. A Capp with no matching named container, no fallback image, or invalid selection fields is rejected at admission.
+Static and tracked image modes are mutually exclusive for the tracked container. Without `spec.imageUpdate`, every container requires a user-owned `image`. With `spec.imageUpdate`, its `containerName` must name a container with no `image`; every other container still requires one. `credentialsSecretRef` is not injected into the workload. Image pulling relies on the existing `imagePullSecrets` or default ServiceAccount configuration. Switching modes is an atomic Capp update: adding `spec.imageUpdate` removes the target container's `image`, and removing `spec.imageUpdate` adds a static `image`. A Capp with no matching named container, an image set for the tracked container, a missing image for another container, or invalid selection fields is rejected at admission.
 
 #### Capp image-update acceptance cases
 
@@ -37,7 +37,8 @@ The configured container image remains required user-owned fallback intent. `cre
 - An unchanged resolved digest creates no revision.
 - A Capp with multiple containers updates only the configured `containerName`.
 - A registry lookup can succeed while the existing workload pull configuration makes the rollout fail.
-- An untracked Capp uses its configured image, and removing tracking restores that configured fallback image.
+- An untracked Capp uses its configured image.
+- A tracked Capp has no configured image for its tracked container, and removing tracking with a static image in the same update switches that container to static-image mode.
 
 ### Platform polling configuration
 
@@ -55,7 +56,7 @@ The operator watches `CappConfig` updates and requeues tracked Capps so an inter
 
 ### Reconciliation and status
 
-On a configuration change and each poll, the operator reads the referenced Secret, discovers the selected tag, resolves its manifest digest, and compares `<repository>@<digest>` with the named container's effective derived image. A mismatch updates that container in the derived Knative Service template; a match does not create a revision. Registry, trust, credential, selection, and resolution failures leave the Capp spec and workload image unchanged and schedule a retry.
+On a configuration change and each poll, the operator reads the referenced Secret, discovers the selected tag, resolves its manifest digest, and compares `<repository>@<digest>` with the named container's effective derived image. A mismatch updates that container in the derived Knative Service template; a match does not create a revision. Registry, trust, credential, selection, and resolution failures leave the Capp spec and existing workload image unchanged and schedule a retry. A newly tracked Capp without an existing workload is not deployed until resolution succeeds.
 
 #### Reconciliation and status contract
 
@@ -71,6 +72,8 @@ Existing Capp `Available` and `RolloutSucceeded` conditions remain the deploymen
 - No SemVer candidate reports `NoMatchingTag` without changing the workload image.
 - A resolved digest is recorded before the existing rollout controller reports the new revision outcome.
 - A rollout failure does not erase the resolved tag or digest.
+- A static-to-tracked transition that cannot resolve an image preserves the existing workload image without adding a second image declaration to the Capp spec.
+- A GitOps reconciliation of the Capp does not drift after image resolution because the operator changes only the derived Knative Service and status.
 
 ## Assumptions
 

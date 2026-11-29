@@ -10,14 +10,14 @@
 
 **Problem:** Capps and the singleton CappConfig cannot yet express the tracked container, registry credentials, selection policy, polling interval, or registry-observation status required by Phase 1.
 
-**Outcome:** The API schema accepts documented, admission-validated tracking configuration beside a user-owned fallback image and defines its status fields; automatic registry resolution, status observations, and deployment still depend on [T03](#t03-reconcile-tracked-images-and-report-observation-status).
+**Outcome:** The API schema accepts documented, admission-validated, mutually exclusive static- or tracked-image configuration and defines its status fields; automatic registry resolution, status observations, and deployment still depend on [T03](#t03-reconcile-tracked-images-and-report-observation-status).
 
 - Docs: [Capp image-update contract](lld.md#capp-image-update-contract), [Platform polling configuration](lld.md#platform-polling-configuration), [Reconciliation and status](lld.md#reconciliation-and-status)
 
 **Implementation:**
 
 - Add the API types and kubebuilder markers, preserving the distinction between omitted and empty user values; use CRD defaulting to persist the effective five-minute polling interval for users and tools.
-- Extend the existing admission path for cross-field selection, named-container validation with a non-empty fallback image, and a repository with an explicit registry host but no tag or digest, preventing ambiguous external-registry access; model the credential as a same-namespace name-only reference without an ownership-label restriction, preserving Secret isolation and user credential ownership; defer Secret availability and shape, registry access, and post-admission Secret changes to reconciliation.
+- Extend the existing admission path for cross-field selection, named-container validation, mutually exclusive static- and tracked-image modes, and a repository with an explicit registry host but no tag or digest, preventing ambiguous external-registry access; model the credential as a same-namespace name-only reference without an ownership-label restriction, preserving Secret isolation and user credential ownership; defer Secret availability and shape, registry access, and post-admission Secret changes to reconciliation.
 - Regenerate deepcopy and CRD artifacts, propagate them to the Helm chart, and add user-guide coverage.
 
 **Done when:**
@@ -33,7 +33,8 @@
 - A Docker configuration with no credential matching the configured registry host reports `CredentialInvalid`; `RegistryUnauthorized` means the registry rejected an applicable credential.
 - `semver.prefix` is a literal, case-sensitive leading string, avoiding pattern-matching ambiguity during tag selection.
 - Exact-tag tracking accepts any valid OCI tag, including mutable release channels such as `stable`, `latest`, and `main`.
-- Admission accepts standard repositories with an explicit registry host, optional port, and nested paths, and rejects an empty `imageUpdate.containerName`, a `containerName` absent from the template or without a fallback image, a repository without an explicit registry host or with a tag or digest, an empty credential reference, and every invalid `tag`/`semver` combination.
+- Admission accepts standard repositories with an explicit registry host, optional port, and nested paths. It rejects an empty `imageUpdate.containerName`, a `containerName` absent from the template, an image set on the tracked container, an image missing from any non-tracked container, a repository without an explicit registry host or with a tag or digest, an empty credential reference, and every invalid `tag`/`semver` combination.
+- Admission accepts atomic static-to-tracked and tracked-to-static transitions and rejects any dual static/tracked image declaration for the tracked container.
 - Generated CRDs, Helm CRDs, and the user guide describe the supported configuration, its credential boundary, and the separate registry-observation versus rollout conditions.
 
 ### T02 — Resolve a selected registry image deterministically
@@ -60,7 +61,7 @@
 
 **Problem:** A configured Capp is not polled, its selected digest cannot update only the intended workload container, and registry observations are not recorded separately from rollout results.
 
-**Outcome:** The Capp controller polls and reacts to relevant configuration changes, overlays `<repository>@<digest>` only in the configured container of its derived Knative Service template, and persists registry-observation status while existing rollout ownership remains unchanged.
+**Outcome:** The Capp controller polls and reacts to relevant configuration changes, overlays `<repository>@<digest>` only in the configured container of its derived Knative Service template, and persists registry-observation status while the Git-owned Capp spec and existing rollout ownership remain unchanged.
 
 - Depends on: T01, T02
 - Docs: [Reconciliation and status](lld.md#reconciliation-and-status), [Platform polling configuration contract](lld.md#platform-polling-configuration-contract)
@@ -83,9 +84,11 @@
 - Changing image-update configuration clears its prior selected tag and digest and sets `ImageUpdateResolved=Unknown` with reason `Pending`, preventing observations for the old source from appearing current.
 - Each completed registry attempt updates `lastObservedTime`, including a failure, so status distinguishes a current failure from a stale controller.
 - A changed selected tag or digest updates only the named container and produces the existing rollout path; an unchanged digest produces no workload update or revision.
-- Removing `spec.imageUpdate` stops the overlay and restores the user-owned fallback image; users retain the last resolved digest by setting that fallback image in the same update that removes tracking.
+- Adding `spec.imageUpdate` removes the tracked container's static image as part of the same Capp update; retain its existing derived workload image until a new digest resolves. A newly tracked Capp without an existing workload does not deploy until resolution succeeds.
+- Removing `spec.imageUpdate` with a static image for the formerly tracked container in the same update stops the overlay and switches that container to static-image mode.
 - Removing `spec.imageUpdate` clears `status.imageUpdate` and `ImageUpdateResolved`, which apply only while tracking is configured, avoiding stale observations.
 - `ImageUpdateResolved` records successful tag/digest observations and the defined retryable failures without changing the existing image; a rollout failure retains the last resolved tag and digest.
+- Image resolution changes only the derived Knative Service and Capp status, so GitOps reconciliation of the Capp cannot overwrite the selected digest or report drift.
 - The Helm chart can mount the platform-provided registry CA bundle into the controller, and registry HTTPS requests trust that bundle without the operator provisioning or validating it.
 - Unit and integration coverage exercises exact-tag changes, SemVer selection, unchanged digests, multi-container targeting, credentials and selection failures, and a rollout that cannot pull the updated image.
 
