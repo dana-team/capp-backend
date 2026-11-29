@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/dana-team/capp-backend/internal/apierrors"
-	"github.com/dana-team/capp-backend/internal/cluster"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced"
 	"github.com/dana-team/capp-backend/pkg/k8s"
 	cappv1alpha1 "github.com/dana-team/container-app-operator/api/v1alpha1"
@@ -54,7 +53,7 @@ func (h *Handler) rolloutAction(c *gin.Context) {
 	}
 
 	// The optimistic lock makes the checks above hold for the version being
-	// written. Values files contain only the spec, so Git is not involved.
+	// written.
 	patched := capp.DeepCopy()
 	if patched.Annotations == nil {
 		patched.Annotations = map[string]string{}
@@ -91,20 +90,21 @@ func (h *Handler) removeRolloutStrategy(c *gin.Context) {
 		return
 	}
 
-	if existing.Spec.RouteSpec.RolloutStrategy == nil {
-		c.JSON(http.StatusOK, FromK8s(&existing, h.sizes))
+	// Drift is resolved before the short circuit below: a strategy removed
+	// with kubectl is drift, and onDrift=revert must still apply to it.
+	write := h.tracker.Begin(c, cappRef(c))
+	reverted, ok := write.ResolveDrift(c, &existing)
+	if !ok {
 		return
 	}
 
-	backup := h.isGitSyncEnabledForCapp(&existing)
-	var meta cluster.ClusterMeta
-	if backup {
-		var err error
-		meta, err = ExtractClusterMeta(c)
-		if err != nil {
-			apierrors.Respond(c, apierrors.NewInternal(err))
-			return
-		}
+	if existing.Spec.RouteSpec.RolloutStrategy == nil && !reverted {
+		// The live Capp already is what was asked for. Recording it settles a
+		// drift the caller accepted; an unchanged record is not written again.
+		resp := FromK8s(&existing, h.sizes)
+		resp.Warnings = append(resp.Warnings, write.Save(c, k8sClient, &existing)...)
+		c.JSON(http.StatusOK, resp)
+		return
 	}
 
 	updated := existing.DeepCopy()
@@ -115,12 +115,7 @@ func (h *Handler) removeRolloutStrategy(c *gin.Context) {
 	}
 
 	resp := FromK8s(updated, h.sizes)
-	if backup {
-		if _, err := h.syncCappValues(ctx, meta, updated); err != nil {
-			resp.Warnings = append(resp.Warnings, BackupWarning(c, err))
-		}
-	}
-
+	resp.Warnings = append(resp.Warnings, write.Save(c, k8sClient, updated)...)
 	c.JSON(http.StatusOK, resp)
 }
 

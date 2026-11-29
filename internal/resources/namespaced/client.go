@@ -30,6 +30,17 @@ func ListAll(c *gin.Context, list client.ObjectList, options ...client.ListOptio
 	return true
 }
 
+// ClusterReader returns the caller's client for reads across namespaces, or
+// nil in backend-policy mode, where such reads go through ListAll only.
+func ClusterReader(c *gin.Context) client.Client {
+	if policy.Enabled(c) {
+		return nil
+	}
+	value, _ := c.Get(string(middleware.K8sClientKey))
+	k8sClient, _ := value.(client.Client)
+	return k8sClient
+}
+
 // ListAllTogether fills several lists at the same time, using the active
 // authorization mode like ListAll. A handler that needs more than one kind
 // would otherwise pay one pass over every namespace for each. It writes one
