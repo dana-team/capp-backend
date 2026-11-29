@@ -2,6 +2,7 @@ package namespaces
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -54,10 +55,10 @@ func existingRoleBinding(nsName string, users []string) *rbacv1.RoleBinding { //
 func existingResourceQuota(nsName, cpu, memory string) *corev1.ResourceQuota {
 	hard := corev1.ResourceList{}
 	if cpu != "" {
-		hard[corev1.ResourceLimitsCPU] = resource.MustParse(cpu)
+		hard[corev1.ResourceRequestsCPU] = resource.MustParse(cpu)
 	}
 	if memory != "" {
-		hard[corev1.ResourceLimitsMemory] = resource.MustParse(memory)
+		hard[corev1.ResourceRequestsMemory] = resource.MustParse(memory)
 	}
 	return &corev1.ResourceQuota{
 		ObjectMeta: metav1.ObjectMeta{
@@ -298,6 +299,34 @@ func TestUpdate_UpdatesExistingQuota(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 }
 
+func TestUpdate_ReplacesLegacyLimitsQuotaWithRequests(t *testing.T) {
+	ns := managedNamespace("my-ns")
+	rq := &corev1.ResourceQuota{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-ns-quota", Namespace: "my-ns", ResourceVersion: "1"},
+		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+			corev1.ResourceLimitsCPU:    resource.MustParse("4"),
+			corev1.ResourceLimitsMemory: resource.MustParse("8Gi"),
+		}},
+		Status: corev1.ResourceQuotaStatus{Used: corev1.ResourceList{
+			corev1.ResourceLimitsCPU:    resource.MustParse("3"),
+			corev1.ResourceLimitsMemory: resource.MustParse("6Gi"),
+		}},
+	}
+	admin := testutil.FakeClientAllowSAR(t, ns, rq)
+	e := testutil.NewEngineHelperWithAdmin(t, testutil.FakeClientAllowSAR(t), admin,
+		cluster.ClusterMeta{Name: "prod"}, New(zap.NewNop()))
+	quota := resourceQuota{CPU: "2", Memory: "4Gi"}
+	w := e.PutJSON("/namespaces/my-ns", UpdateNamespaceRequest{Quota: &quota})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	stored := &corev1.ResourceQuota{}
+	require.NoError(t, admin.Get(context.Background(), client.ObjectKey{Name: "my-ns-quota", Namespace: "my-ns"}, stored))
+	assert.Equal(t, corev1.ResourceList{
+		corev1.ResourceRequestsCPU:    resource.MustParse("2"),
+		corev1.ResourceRequestsMemory: resource.MustParse("4Gi"),
+	}, stored.Spec.Hard)
+}
+
 func TestUpdate_CreatesMissingRoleBinding(t *testing.T) {
 	ns := managedNamespace("my-ns")
 	e := engine(t, cluster.ClusterMeta{Name: "prod"}, []client.Object{ns})
@@ -444,9 +473,11 @@ func TestGenerateRoleBinding_Subjects(t *testing.T) {
 func TestGenerateResourceList_ValidQuantities(t *testing.T) {
 	list, err := generateResourceList(resourceQuota{CPU: "2", Memory: "4Gi", Pods: 10})
 	require.NoError(t, err)
-	assert.Contains(t, list, corev1.ResourceLimitsCPU)
-	assert.Contains(t, list, corev1.ResourceLimitsMemory)
+	assert.Contains(t, list, corev1.ResourceRequestsCPU)
+	assert.Contains(t, list, corev1.ResourceRequestsMemory)
 	assert.Contains(t, list, corev1.ResourcePods)
+	assert.NotContains(t, list, corev1.ResourceLimitsCPU)
+	assert.NotContains(t, list, corev1.ResourceLimitsMemory)
 }
 
 func TestGenerateResourceList_InvalidCPU(t *testing.T) {
@@ -464,18 +495,72 @@ func TestGenerateResourceList_InvalidMemory(t *testing.T) {
 func TestCanUpdateQuota_AllowsIncrease(t *testing.T) {
 	existing := corev1.ResourceQuota{
 		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-			corev1.ResourceLimitsCPU: resource.MustParse("2"),
+			corev1.ResourceRequestsCPU: resource.MustParse("2"),
 		}},
 	}
 	newQ := corev1.ResourceQuota{
 		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-			corev1.ResourceLimitsCPU: resource.MustParse("4"),
+			corev1.ResourceRequestsCPU: resource.MustParse("4"),
 		}},
 	}
 	assert.NoError(t, canUpdateQuota(existing, newQ))
 }
 
 func TestCanUpdateQuota_BlocksDecreaseWhenUsed(t *testing.T) {
+	existing := corev1.ResourceQuota{
+		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+			corev1.ResourceRequestsCPU: resource.MustParse("4"),
+		}},
+		Status: corev1.ResourceQuotaStatus{Used: corev1.ResourceList{
+			corev1.ResourceRequestsCPU: resource.MustParse("3"),
+		}},
+	}
+	newQ := corev1.ResourceQuota{
+		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+			corev1.ResourceRequestsCPU: resource.MustParse("2"),
+		}},
+	}
+	assert.Error(t, canUpdateQuota(existing, newQ))
+}
+
+func TestCanUpdateQuota_AllowsDecreaseWhenUnused(t *testing.T) {
+	existing := corev1.ResourceQuota{
+		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+			corev1.ResourceRequestsCPU: resource.MustParse("4"),
+		}},
+		Status: corev1.ResourceQuotaStatus{Used: corev1.ResourceList{
+			corev1.ResourceRequestsCPU: resource.MustParse("1"),
+		}},
+	}
+	newQ := corev1.ResourceQuota{
+		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+			corev1.ResourceRequestsCPU: resource.MustParse("2"),
+		}},
+	}
+	assert.NoError(t, canUpdateQuota(existing, newQ))
+}
+
+func TestCanUpdateQuota_ReplacesLegacyLimits(t *testing.T) {
+	existing := corev1.ResourceQuota{
+		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+			corev1.ResourceLimitsCPU:    resource.MustParse("4"),
+			corev1.ResourceLimitsMemory: resource.MustParse("8Gi"),
+		}},
+		Status: corev1.ResourceQuotaStatus{Used: corev1.ResourceList{
+			corev1.ResourceLimitsCPU:    resource.MustParse("3"),
+			corev1.ResourceLimitsMemory: resource.MustParse("6Gi"),
+		}},
+	}
+	newQ := corev1.ResourceQuota{
+		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+			corev1.ResourceRequestsCPU:    resource.MustParse("2"),
+			corev1.ResourceRequestsMemory: resource.MustParse("4Gi"),
+		}},
+	}
+	assert.NoError(t, canUpdateQuota(existing, newQ))
+}
+
+func TestCanUpdateQuota_DroppedLegacyLimitWithoutReplacementIsADecrease(t *testing.T) {
 	existing := corev1.ResourceQuota{
 		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
 			corev1.ResourceLimitsCPU: resource.MustParse("4"),
@@ -486,27 +571,10 @@ func TestCanUpdateQuota_BlocksDecreaseWhenUsed(t *testing.T) {
 	}
 	newQ := corev1.ResourceQuota{
 		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-			corev1.ResourceLimitsCPU: resource.MustParse("2"),
+			corev1.ResourcePods: resource.MustParse("10"),
 		}},
 	}
 	assert.Error(t, canUpdateQuota(existing, newQ))
-}
-
-func TestCanUpdateQuota_AllowsDecreaseWhenUnused(t *testing.T) {
-	existing := corev1.ResourceQuota{
-		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-			corev1.ResourceLimitsCPU: resource.MustParse("4"),
-		}},
-		Status: corev1.ResourceQuotaStatus{Used: corev1.ResourceList{
-			corev1.ResourceLimitsCPU: resource.MustParse("1"),
-		}},
-	}
-	newQ := corev1.ResourceQuota{
-		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-			corev1.ResourceLimitsCPU: resource.MustParse("2"),
-		}},
-	}
-	assert.NoError(t, canUpdateQuota(existing, newQ))
 }
 
 func intPtr(v int) *int { return &v }
@@ -521,14 +589,14 @@ func TestQuotaInfoFromK8s(t *testing.T) {
 			name: "full hard limits and usage",
 			quota: &corev1.ResourceQuota{
 				Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-					corev1.ResourceLimitsCPU:    resource.MustParse("4"),
-					corev1.ResourceLimitsMemory: resource.MustParse("8Gi"),
-					corev1.ResourcePods:         resource.MustParse("50"),
+					corev1.ResourceRequestsCPU:    resource.MustParse("4"),
+					corev1.ResourceRequestsMemory: resource.MustParse("8Gi"),
+					corev1.ResourcePods:           resource.MustParse("50"),
 				}},
 				Status: corev1.ResourceQuotaStatus{Used: corev1.ResourceList{
-					corev1.ResourceLimitsCPU:    resource.MustParse("1500m"),
-					corev1.ResourceLimitsMemory: resource.MustParse("3Gi"),
-					corev1.ResourcePods:         resource.MustParse("10"),
+					corev1.ResourceRequestsCPU:    resource.MustParse("1500m"),
+					corev1.ResourceRequestsMemory: resource.MustParse("3Gi"),
+					corev1.ResourcePods:           resource.MustParse("10"),
 				}},
 			},
 			expected: &QuotaInfo{
@@ -540,8 +608,8 @@ func TestQuotaInfoFromK8s(t *testing.T) {
 			name: "hard limits only, no usage",
 			quota: &corev1.ResourceQuota{
 				Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-					corev1.ResourceLimitsCPU:    resource.MustParse("2"),
-					corev1.ResourceLimitsMemory: resource.MustParse("4Gi"),
+					corev1.ResourceRequestsCPU:    resource.MustParse("2"),
+					corev1.ResourceRequestsMemory: resource.MustParse("4Gi"),
 				}},
 			},
 			expected: &QuotaInfo{CPU: "2", Memory: "4Gi"},
@@ -559,16 +627,47 @@ func TestQuotaInfoFromK8s(t *testing.T) {
 			name: "partial usage (only cpu)",
 			quota: &corev1.ResourceQuota{
 				Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
-					corev1.ResourceLimitsCPU: resource.MustParse("4"),
+					corev1.ResourceRequestsCPU: resource.MustParse("4"),
 				}},
 				Status: corev1.ResourceQuotaStatus{Used: corev1.ResourceList{
-					corev1.ResourceLimitsCPU: resource.MustParse("500m"),
+					corev1.ResourceRequestsCPU: resource.MustParse("500m"),
 				}},
 			},
 			expected: &QuotaInfo{
 				CPU:  "4",
 				Used: &UsedQuotaInfo{CPU: "500m"},
 			},
+		},
+		{
+			name: "legacy limits quota is read as the quota",
+			quota: &corev1.ResourceQuota{
+				Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+					corev1.ResourceLimitsCPU:    resource.MustParse("4"),
+					corev1.ResourceLimitsMemory: resource.MustParse("8Gi"),
+				}},
+				Status: corev1.ResourceQuotaStatus{Used: corev1.ResourceList{
+					corev1.ResourceLimitsCPU:    resource.MustParse("2"),
+					corev1.ResourceLimitsMemory: resource.MustParse("1Gi"),
+				}},
+			},
+			expected: &QuotaInfo{
+				CPU: "4", Memory: "8Gi",
+				Used: &UsedQuotaInfo{CPU: "2", Memory: "1Gi"},
+			},
+		},
+		{
+			name: "requests win over leftover limits",
+			quota: &corev1.ResourceQuota{
+				Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+					corev1.ResourceRequestsCPU: resource.MustParse("2"),
+					corev1.ResourceLimitsCPU:   resource.MustParse("8"),
+				}},
+				Status: corev1.ResourceQuotaStatus{Used: corev1.ResourceList{
+					corev1.ResourceRequestsCPU: resource.MustParse("500m"),
+					corev1.ResourceLimitsCPU:   resource.MustParse("3"),
+				}},
+			},
+			expected: &QuotaInfo{CPU: "2", Used: &UsedQuotaInfo{CPU: "500m"}},
 		},
 		{
 			name: "empty quota spec",

@@ -348,15 +348,15 @@ components:
 
     QuotaInfo:
       type: object
-      description: Resource quota hard limits and current usage for a namespace. Omitted when no ResourceQuota exists.
+      description: Resource quota hard values and current usage for a namespace. CPU and memory are the quota's requests.cpu and requests.memory; a quota created by an earlier version on limits.cpu/limits.memory reports those until its next update moves them to requests. Omitted when no ResourceQuota exists.
       properties:
         cpu:
           type: string
-          description: CPU limit quota (Kubernetes quantity format).
+          description: Total CPU requests allowed in the namespace (requests.cpu, Kubernetes quantity format).
           example: "4"
         memory:
           type: string
-          description: Memory limit quota (Kubernetes quantity format).
+          description: Total memory requests allowed in the namespace (requests.memory, Kubernetes quantity format).
           example: 8Gi
         pods:
           type: integer
@@ -403,15 +403,15 @@ components:
 
     NamespaceQuota:
       type: object
-      description: Resource quota limits to enforce on the namespace.
+      description: Resource quota to enforce on the namespace. CPU and memory cap the sum of the pods' requests, so every container must set requests (or limits, which requests default to).
       properties:
         cpu:
           type: string
-          description: CPU limit quota (Kubernetes quantity format).
+          description: Total CPU requests allowed in the namespace (requests.cpu, Kubernetes quantity format).
           example: "4"
         memory:
           type: string
-          description: Memory limit quota (Kubernetes quantity format).
+          description: Total memory requests allowed in the namespace (requests.memory, Kubernetes quantity format).
           example: 8Gi
         pods:
           type: integer

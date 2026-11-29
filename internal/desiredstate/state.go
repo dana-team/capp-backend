@@ -64,7 +64,8 @@ type NamespaceState struct {
 	Bindings []BindingState `json:"bindings,omitempty"`
 }
 
-// QuotaState holds the limits of a namespace's ResourceQuota.
+// QuotaState holds the hard values of a namespace's ResourceQuota: CPU and
+// memory requests, and pods.
 type QuotaState struct {
 	CPU    string `json:"cpu,omitempty"`
 	Memory string `json:"memory,omitempty"`

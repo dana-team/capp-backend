@@ -86,7 +86,7 @@ func TestNamespaceDriftLifecycle(t *testing.T) {
 	quota := &corev1.ResourceQuota{}
 	key := client.ObjectKey{Namespace: "team-a", Name: "team-a-quota"}
 	require.NoError(t, e.k8s.Get(t.Context(), key, quota))
-	quota.Spec.Hard[corev1.ResourceLimitsCPU] = resource.MustParse("8")
+	quota.Spec.Hard[corev1.ResourceRequestsCPU] = resource.MustParse("8")
 	require.NoError(t, e.k8s.Update(t.Context(), quota))
 
 	d := e.drift()

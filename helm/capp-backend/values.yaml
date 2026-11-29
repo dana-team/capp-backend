@@ -250,8 +250,8 @@ config:
       # Requests and limits of Fission's fetcher container, which runs next
       # to the runtime in every pool pod and next to the builder in every
       # builder pod. Fission's chart gives it no limits (fetcher.resource),
-      # and a namespace whose ResourceQuota sets limits.cpu or limits.memory
-      # then refuses every pod of the pool. A low cpu limit slows the first
+      # and a namespace whose ResourceQuota sets requests.cpu or
+      # requests.memory refuses a pod with a container that sets neither. A low cpu limit slows the first
       # call of a function, because the fetcher loads the code then.
       fetcherResources:
         requests: {cpu: "10m", memory: "16Mi"}

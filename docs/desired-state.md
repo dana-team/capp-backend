@@ -18,7 +18,7 @@ Git sync, start with [Moving off Git sync](#moving-off-git-sync).
 | Capp | `spec`, labels, annotations | status, server metadata, and what the operator writes: `last-updated-by`, `skip-dns-check`, `rcs.dana.io/rollout`, the restart annotations |
 | ConfigMap | `data`, `binaryData`, `immutable`, labels, annotations | server metadata |
 | Secret | `type`, `data` (encrypted), `immutable`, labels, annotations | server metadata |
-| Namespace | quota limits, and its users or backend-policy bindings | everything else |
+| Namespace | quota (CPU/memory requests and pods), and its users or backend-policy bindings | everything else |
 
 - Only ConfigMaps and Secrets with `dana.io/capp-managed=true`, and namespaces with
   `dana.io/capp-ns=true`, take part.
