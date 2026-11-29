@@ -143,6 +143,31 @@ tracing:
   # 1.0 = always sample (use in development), 0.1 = 10% (typical production).
   sampleRate: 0.1
 
+# ── Desired state ─────────────────────────────────────────────────────────────
+# Records the desired state of Capps, ConfigMaps, Secrets and namespaces in
+# MongoDB and reports drift when they are read. Off by default; see
+# docs/desired-state.md before enabling it. MongoDB being down never blocks a
+# change, it only leaves it without a backup.
+desiredState:
+  enabled: false
+  mongo:
+    # mongodb:// or mongodb+srv:// connection string.
+    # Inject via CAPP_DESIREDSTATE_MONGO_URI — never commit it here.
+    uri: ""
+    database: "capp"
+    # Bounds every MongoDB operation.
+    timeoutSeconds: 3
+  encryption:
+    # Id of the key in keys that encrypts new Secret values.
+    activeKeyID: ""
+    # "<id>=<base64 of 32 bytes>" pairs separated by commas. Keep a retired key
+    # until no record uses it. Inject via CAPP_DESIREDSTATE_ENCRYPTION_KEYS.
+    keys: ""
+    # base64 of 32 bytes that keys liveVersion tokens. Separate from keys so
+    # that rotating them does not change every liveVersion; the same on every
+    # replica. Inject via CAPP_DESIREDSTATE_ENCRYPTION_VERSIONKEY.
+    versionKey: ""
+
 # ── Clusters ──────────────────────────────────────────────────────────────────
 # Each entry defines one managed Kubernetes/OpenShift cluster. The cluster's
 # name appears in every API path: /api/v1/clusters/{name}/...
