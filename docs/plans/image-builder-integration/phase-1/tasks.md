@@ -75,6 +75,7 @@
 - Return only the registry library's validated immutable descriptor digest; treat a successful response without a valid digest as `RegistryUnavailable` rather than constructing a digest locally.
 - Classify registry rate limiting (`429 Too Many Requests`) as `RegistryUnavailable` without resolver-level waiting or retries, leaving the controller's standard rate-limited requeue behavior to T03.
 - Map `401 Unauthorized` and `403 Forbidden` from the registry or its approved bearer-token service to `RegistryUnauthorized` when a matching credential was supplied, distinguishing registry rejection from an unusable credential Secret.
+- Reject malformed or non-HTTPS bearer-token service URLs without contacting them and classify the challenge as `RegistryUnavailable`, preserving the HTTPS-only credential boundary.
 
 **Done when:**
 
@@ -94,13 +95,56 @@
 **Implementation:**
 
 - Reuse the CappConfig watch and add targeted credential-Secret event mapping so only affected Capps requeue; adjust RBAC only for discovery reads.
+- On a `CappConfig` update, list and requeue only Capps that currently configure `spec.imageUpdate`, applying the revised polling policy immediately without reconciling unrelated Capps.
+- If the singleton `CappConfig` cannot be read, skip registry resolution and return that error through the existing rate-limited retry path; do not invent a fallback interval that could conceal a platform configuration failure.
+- Grant the controller cluster-wide read/watch access to Secrets solely for registry discovery and referenced-Secret event mapping; it neither modifies Secrets nor injects registry credentials into workloads because Kubernetes RBAC cannot restrict a controller to dynamically referenced Secret names.
+- On a transient Kubernetes API failure reading the referenced Secret, leave image-update status unchanged and return the API error for retry; only a confirmed `NotFound` result becomes a credential observation, preventing infrastructure failures from being misreported as registry outcomes.
 - Extend the Helm chart to mount a platform-supplied registry CA ConfigMap into the controller and configure registry HTTPS requests to trust that bundle; do not create or validate the trust material.
 - Resolve before overlaying the digest in the Capp configuration copied into the Knative Service, never mutating the user-owned Capp spec, and persist observations separately from `Available` and `RolloutSucceeded`.
 - Keep `ImageUpdateResolved=True` after a successful digest resolution even when the later rollout cannot pull or start the image, separating completed discovery from rollout ownership.
 - Wait for the normal poll after `NoMatchingTag`, a valid steady state; return transient registry failures through the controller's existing rate-limited requeue rather than introducing a feature-specific retry policy.
 - Keep `status.imageUpdate` authoritative; emit de-duplicated Kubernetes Events only when a resolved digest changes or the resolution state transitions, avoiding per-poll Event noise.
 - When a credential change resolves to the existing digest, refresh `lastObservedTime` and preserve a successful resolution condition without creating a revision, avoiding rollout churn.
-- Use stable, normalized status messages for registry failures; log sanitized client and TLS diagnostics for troubleshooting without exposing Secret data.
+- After a failed observation following a successful resolution, retain the prior selected tag and digest as the last known good result; use the condition and `lastObservedTime` to report the current failure without hiding the deployed image identity.
+- Treat changes to `repository`, `containerName`, `credentialsSecretRef`, or tag-selection configuration as a new source observation: clear the prior selected tag and digest and set `ImageUpdateResolved=Unknown` with reason `Pending`; retain the observation when only `pollInterval` changes because scheduling does not change the image source.
+- Clear `lastObservedTime` together with the selected tag and digest when a source-changing update enters `Pending`, because no completed attempt has yet observed the new source.
+- Persist the `Unknown`/`Pending` status for a new source before beginning its registry request, then replace it with the completed outcome in the same reconciliation so prior results are never presented as observations of the new source.
+- If the initial `Pending` status write fails, return that error and defer registry access until the new source state can be recorded.
+- On a static-to-tracked transition, retain the target container's image from the existing derived Knative Service until resolution succeeds; do not apply the temporary empty static image from the Capp spec, which would create a spurious failed rollout without benefit.
+- Make the platform-supplied registry CA bundle optional; when it is not configured, use the controller's system trust store so standard public-registry deployments require no additional trust material.
+- Expose the optional registry CA bundle through Helm values for its operator-namespace ConfigMap name and data key; mount only that platform-supplied material, keeping trust ownership outside the operator.
+- Require the optional registry CA ConfigMap name and data key to be configured together in Helm values, rejecting partial configuration because the trust bundle cannot be mounted unambiguously.
+- When a registry CA ConfigMap name/key is configured, require that material to exist so the controller Pod fails visibly on a platform trust configuration error rather than silently falling back to system trust.
+- Apply changes to the mounted registry CA bundle only after a controller restart; do not add ConfigMap watches or live TLS-client reload behavior in Phase 1 because the platform owns that shared trust material's rollout.
+- Augment, rather than replace, the controller's system trust store with the configured registry CA bundle so private-registry trust does not break access to public registries.
+- Index tracked Capps by their namespaced credential-Secret reference and use that index for Secret event mapping, so only Capps that consume the changed credential are requeued.
+- Re-resolve on referenced Secret creation/deletion and updates to its type or `.dockerconfigjson` data, but ignore metadata-only updates because they cannot change registry authentication.
+- When only the referenced Secret's credential data changes, retain the current selected tag, digest, and condition while re-resolving because the configured image source has not changed.
+- When a tracked Capp is deleting, skip registry resolution, image-update status changes, and new poll scheduling; the existing controller lifecycle owns deletion.
+- Snapshot the Capp generation and image-update source before registry access, then discard the result unless the latest Capp still matches that snapshot; this prevents an in-flight request for an old repository, selection rule, or credential reference from being applied or reported as current.
+- Snapshot the referenced Secret resource version before registry access and discard the result if that version changes before persistence, ensuring observations never briefly report a superseded credential's outcome.
+- Emit a de-duplicated `Normal` Event when resolution succeeds or its digest changes, and a `Warning` Event when the resolution state transitions to failure or its failure reason changes; leave repeated unchanged outcomes event-silent to prevent poll noise while surfacing a materially different remediation path.
+- Deduplicate image-update Events by comparing the persisted prior `status.imageUpdate` condition and digest, rather than in-memory state, so deduplication remains correct across controller restarts.
+- Persist the updated image-observation status before emitting its Event, so an Event never claims an outcome that failed to reach the Capp's recorded state.
+- Use the same stable reason and sanitized message for an image-update Event as its persisted `ImageUpdateResolved` condition, keeping the two user-facing surfaces consistent.
+- Attach image-update Events to the Capp, not the derived Knative Service, because registry observation belongs to the Capp API and its status.
+- Treat Event emission as best-effort after status persistence; an Event-recording failure does not retry or alter the completed registry observation.
+- Do not emit an Event for a source change entering `Unknown` with reason `Pending`; the Capp update provides the initiating audit trail, while Events begin with a completed observation outcome.
+- Apply the same completed-observation status and Event rules to disabled tracked Capps; registry discovery remains useful for later enablement even though no workload is created or updated while disabled.
+- When tracking is removed, clear only `status.imageUpdate` and `ImageUpdateResolved` without an image-update Event, preserving existing availability and rollout conditions because switching back to static mode is deliberate configuration cleanup rather than a completed registry observation.
+- When a newly selected tag resolves to the existing digest, update `status.imageUpdate.selectedTag` but leave the derived Knative Service unchanged, creating no revision or Event because the immutable workload image has not changed.
+- Set `ImageUpdateResolved.observedGeneration` to the current Capp generation on every completed observation, including a failure, so clients can determine that the condition reflects the latest desired configuration.
+- Update `ImageUpdateResolved.lastTransitionTime` only when its status changes between `Unknown`, `True`, and `False`; do not reset it for a reason or message-only change, preserving standard Kubernetes condition semantics.
+- Use conflict-retrying status patches that modify only `status.imageUpdate` and `ImageUpdateResolved`, preserving concurrent changes to existing rollout and availability status.
+- Persist `ImageUpdateResolved=True` and the selected tag/digest after successful registry discovery even when the derived Knative Service update fails; return that application error for retry because observation and rollout application are independent outcomes.
+- Persist a successful registry observation before applying its derived Knative Service template update, so an application error can retry independently without losing completed discovery state.
+- Schedule the next normal poll one configured interval after the current observation completes, so slow registry calls do not trigger catch-up polling and every observation receives the full configured interval.
+- Schedule Phase 1 normal polls at the exact configured interval, without per-Capp jitter or another undisclosed timing policy.
+- Schedule `RequeueAfter=pollInterval` only while `spec.imageUpdate` remains configured; static Capps rely solely on the existing controller's reconciliation triggers.
+- If `CappConfig.pollInterval` changes during an in-flight observation, use the latest interval when scheduling the next normal poll after that observation completes.
+- Wait for the normal polling interval after `CredentialNotFound`, `CredentialInvalid`, `RegistryUnauthorized`, or `ManifestNotFound`, as with `NoMatchingTag`; reserve the existing rate-limited requeue for `RegistryUnavailable`, while Secret and Capp configuration changes still requeue immediately after remediation.
+- Limit normalized status messages to safe configured identifiers: the repository, selected tag where relevant, and referenced Secret name for credential failures; exclude raw registry, TLS, HTTP, and token-service details.
+- Use stable, normalized status messages for registry failures; log only whitelisted structured diagnostics—Capp identity, registry host, operation, failure category, safe HTTP status, transport cause, TLS issue/server name, and credential issue/Secret name where applicable—without raw errors, URLs/query strings, headers, bodies, Docker config data, passwords, or tokens.
 
 **Done when:**
 
@@ -108,7 +152,7 @@
 - Disabled Capps continue resolving their configured image without creating a workload, so enabling later uses the current resolved digest.
 - Changing image-update configuration clears its prior selected tag and digest and sets `ImageUpdateResolved=Unknown` with reason `Pending`, preventing observations for the old source from appearing current.
 - Each completed registry attempt updates `lastObservedTime`, including a failure, so status distinguishes a current failure from a stale controller.
-- A changed selected tag or digest updates only the named container and produces the existing rollout path; an unchanged digest produces no workload update or revision.
+- A changed digest updates only the named container and produces the existing rollout path; a changed selected tag with the same digest updates status only, producing no workload update or revision.
 - Adding `spec.imageUpdate` removes the tracked container's static image as part of the same Capp update; retain its existing derived workload image until a new digest resolves. A newly tracked Capp without an existing workload does not deploy until resolution succeeds.
 - Removing `spec.imageUpdate` with a static image for the formerly tracked container in the same update stops the overlay and switches that container to static-image mode.
 - Removing `spec.imageUpdate` clears `status.imageUpdate` and `ImageUpdateResolved`, which apply only while tracking is configured, avoiding stale observations.

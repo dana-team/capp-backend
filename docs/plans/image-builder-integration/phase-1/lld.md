@@ -33,7 +33,7 @@ Static and tracked image modes are mutually exclusive for the tracked container.
 #### Capp image-update acceptance cases
 
 - An exact tag rolls out a new revision when its resolved digest changes.
-- A SemVer range selects the highest matching tag and rolls out when that tag or its digest changes.
+- A SemVer range selects the highest matching tag; a changed selected tag updates status, while only a changed digest rolls out a new revision.
 - An unchanged resolved digest creates no revision.
 - A Capp with multiple containers updates only the configured `containerName`.
 - A registry lookup can succeed while the existing workload pull configuration makes the rollout fail.
