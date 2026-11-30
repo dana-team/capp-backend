@@ -95,7 +95,7 @@
 **Implementation:**
 
 - Reuse the CappConfig watch and add targeted credential-Secret event mapping so only affected Capps requeue; adjust RBAC only for discovery reads.
-- On a `CappConfig` update, list and requeue only Capps that currently configure `spec.imageUpdate`, applying the revised polling policy immediately without reconciling unrelated Capps.
+- On a `CappConfig` update, list and requeue every Capp so all shared configuration changes apply immediately; tracked Capps also apply the revised polling policy.
 - If the singleton `CappConfig` cannot be read, skip registry resolution and return that error through the existing rate-limited retry path; do not invent a fallback interval that could conceal a platform configuration failure.
 - Grant the controller cluster-wide read/watch access to Secrets solely for registry discovery and referenced-Secret event mapping; it neither modifies Secrets nor injects registry credentials into workloads because Kubernetes RBAC cannot restrict a controller to dynamically referenced Secret names.
 - On a transient Kubernetes API failure reading the referenced Secret, leave image-update status unchanged and return the API error for retry; only a confirmed `NotFound` result becomes a credential observation, preventing infrastructure failures from being misreported as registry outcomes.
@@ -148,7 +148,7 @@
 
 **Done when:**
 
-- Tracking Capps reconcile on configuration changes, referenced credential changes, and the configured interval; changing `CappConfig` immediately requeues tracked Capps and applies the new interval without an operator restart, so a shorter interval does not wait for the prior schedule.
+- Tracked Capps reconcile on configuration changes, referenced credential changes, and the configured interval; changing `CappConfig` immediately requeues every Capp and applies the new interval to tracked Capps without an operator restart, so a shorter interval does not wait for the prior schedule.
 - Disabled Capps continue resolving their configured image without creating a workload, so enabling later uses the current resolved digest.
 - Changing image-update configuration clears its prior selected tag and digest and sets `ImageUpdateResolved=Unknown` with reason `Pending`, preventing observations for the old source from appearing current.
 - Each completed registry attempt updates `lastObservedTime`, including a failure, so status distinguishes a current failure from a stale controller.

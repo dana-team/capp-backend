@@ -46,7 +46,7 @@ Add `spec.imageUpdate.pollInterval` to the singleton `CappConfig`. It is the sol
 
 #### Platform polling configuration contract
 
-The operator watches `CappConfig` updates and requeues tracked Capps so an interval change takes effect without restart. It reads the existing singleton through `GetCappConfig`; no new configuration resource is introduced.
+The operator watches `CappConfig` updates and requeues every Capp so all shared configuration changes take effect without restart. Tracked Capps apply an updated polling interval on that reconciliation. It reads the existing singleton through `GetCappConfig`; no new configuration resource is introduced.
 
 #### Platform polling configuration acceptance cases
 
