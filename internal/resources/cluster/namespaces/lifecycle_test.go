@@ -502,7 +502,7 @@ func TestHandlerUpdateManagedNamespaceReplacesLegacyLimitsQuota(t *testing.T) {
 			corev1.ResourceLimitsCPU: resource.MustParse("3"),
 		}},
 	}
-	storage := testutil.FakeClientAllowSAR(t, ns, legacy)
+	storage := lifecycleClient(t, interceptor.Funcs{}, ns, legacy)
 	w := membershipRequest(membershipRouter(t, storage, "operator", zap.NewNop(), nil), http.MethodPut, ns.Name, `{"quota":{"cpu":"2","memory":"4Gi"}}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	quota := &corev1.ResourceQuota{}
