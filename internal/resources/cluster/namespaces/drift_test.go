@@ -298,12 +298,12 @@ func TestFailedNamespaceReadIsNotRecorded(t *testing.T) {
 }
 
 func TestPolicyNamespaceDrift(t *testing.T) {
-	storage := testutil.FakeClient(t)
+	storage := lifecycleClient(t, interceptor.Funcs{})
 	router := func(user string) (http.Handler, *desiredstatetest.MemoryStore) {
 		tracker, store := trackingtest.New(t)
-		observations, err := authorization.NewStore(fake.NewClientset(), authorization.StoreOptions{PolicyNamespace: "capp-system"})
+		observations, err := authorization.NewStore(fake.NewClientset(), fake.NewClientset(), authorization.StoreOptions{ClusterName: "c1", PolicyNamespace: "capp-system"})
 		require.NoError(t, err)
-		return membershipRouterWithTracker(t, storage, user, zap.NewNop(), nil, observations, tracker), store
+		return membershipRouterWithTracker(t, storage, storage, user, zap.NewNop(), nil, observations, tracker), store
 	}
 	operator, store := router("operator")
 	send := func(method, path, body string) *httptest.ResponseRecorder {
@@ -326,7 +326,7 @@ func TestPolicyNamespaceDrift(t *testing.T) {
 
 	// Somebody edits the policy ConfigMap directly.
 	cm := &corev1.ConfigMap{}
-	key := client.ObjectKey{Namespace: "capp-system", Name: "capp-assignment-team-a"}
+	key := client.ObjectKey{Namespace: "capp-system", Name: authorization.PolicyName("c1", "team-a")}
 	require.NoError(t, storage.Get(t.Context(), key, cm))
 	original := cm.Data["policy.json"]
 	cm.Data["policy.json"] = strings.Replace(original, "devs", "everyone", 1)
@@ -362,7 +362,7 @@ func TestPolicyNamespaceDrift(t *testing.T) {
 	w = send(http.MethodPost, nsItem+"/drift/revert", action(d))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.NoError(t, storage.Get(t.Context(), key, cm))
-	assignment, err := authorization.ParseAssignment(cm, "capp-system", nil, nil)
+	assignment, err := authorization.ParseAssignment(cm, "c1", "capp-system", nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []authorization.Binding{{Kind: "User", Name: "alice", Role: "viewer"}}, assignment.Bindings())
 

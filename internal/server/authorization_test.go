@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,6 +39,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/transport"
@@ -53,11 +55,12 @@ func TestNewBackendPolicy(t *testing.T) {
 	}
 }
 
+//nolint:gocyclo // The end-to-end fixture intentionally handles the Kubernetes API interactions in one place.
 func testNewBackendPolicy(t *testing.T, provider string) {
 	assignment, err := (authorization.Policy{
 		Version: authorization.PolicySchemaVersion, Namespace: "team-a",
 		Bindings: []authorization.Binding{{Kind: rbacv1.UserKind, Name: "viewer", Role: authorization.RoleViewer}},
-	}).ConfigMap("policies", nil, nil)
+	}).ConfigMap("one", "policies", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +70,7 @@ func testNewBackendPolicy(t *testing.T, provider string) {
 	var synced, created atomic.Bool
 	var resourceCalls atomic.Int64
 	caller := "operator"
+	decoder := serializer.NewCodecFactory(testutil.TestScheme(t)).UniversalDeserializer()
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer system-token" || r.Header.Get(transport.ImpersonateUserHeader) != "" || r.Header.Get(transport.ImpersonateGroupHeader) != "" {
 			t.Error("all operations must use the backend credential without impersonation")
@@ -87,6 +91,9 @@ func testNewBackendPolicy(t *testing.T, provider string) {
 			body = metav1.APIGroupList{}
 		case r.URL.Path == "/api/v1":
 			body = metav1.APIResourceList{GroupVersion: "v1", APIResources: []metav1.APIResource{{Name: "namespaces", Kind: "Namespace"}, {Name: "configmaps", Kind: "ConfigMap", Namespaced: true}, {Name: "resourcequotas", Kind: "ResourceQuota", Namespaced: true}}}
+		case r.URL.Path == "/api/v1/namespaces/policies":
+			ns.Name = "policies"
+			body = ns
 		case r.URL.Path == "/api/v1/namespaces/team-a":
 			body = ns
 		case r.URL.Path == "/api/v1/namespaces" && r.Method == http.MethodPost:
@@ -103,6 +110,21 @@ func testNewBackendPolicy(t *testing.T, provider string) {
 			} else {
 				body = corev1.NamespaceList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "NamespaceList"}, ListMeta: metav1.ListMeta{ResourceVersion: "1"}, Items: []corev1.Namespace{ns}}
 			}
+		case r.URL.Path == "/api/v1/namespaces/policies/configmaps" && r.Method == http.MethodPost:
+			var policy corev1.ConfigMap
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if _, _, err := decoder.Decode(data, nil, &policy); err != nil {
+				t.Error(err)
+				return
+			}
+			policy.UID = "created-policy-uid"
+			policy.ResourceVersion = "1"
+			w.WriteHeader(http.StatusCreated)
+			body = policy
 		case r.URL.Path == "/api/v1/namespaces/policies/configmaps":
 			body = corev1.ConfigMapList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMapList"}, ListMeta: metav1.ListMeta{ResourceVersion: "1"}, Items: []corev1.ConfigMap{*assignment}}
 		case r.URL.Path == "/api/v1/namespaces/team-a/configmaps":
@@ -133,7 +155,16 @@ func testNewBackendPolicy(t *testing.T, provider string) {
 	if provider == config.AuthModePassthrough {
 		authMgr = nil
 	}
-	srv, err := New(cfg, "dev", authMgr, mgr, policyRegistry(t, true), zap.NewNop())
+	origin := &rest.Config{
+		Host:        upstream.URL,
+		BearerToken: "system-token",
+		TLSClientConfig: rest.TLSClientConfig{
+			CAData: pem.EncodeToMemory(&pem.Block{Type: cert.CertificateBlockType, Bytes: upstream.Certificate().Raw}),
+		},
+	}
+	srv, err := newServer(cfg, "dev", authMgr, mgr, policyRegistry(t, true), zap.NewNop(), serverOptions{}, func() (*rest.Config, error) {
+		return origin, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,11 +255,11 @@ func TestNewAuthorization(t *testing.T) {
 		second.Name = "two"
 		second.Authorization.PolicyNamespace = ""
 		cfg.Clusters = append(cfg.Clusters, second)
-		if _, err := newAuthorization(cfg, mgr); err == nil {
+		if _, err := newAuthorization(cfg, mgr, &rest.Config{Host: "https://127.0.0.1:1"}); err == nil {
 			t.Fatal("invalid second-target policy namespace must fail startup")
 		}
 		cfg.Clusters[1].Authorization.PolicyNamespace = cfg.Clusters[0].Authorization.PolicyNamespace
-		runtime, err := newAuthorization(cfg, mgr)
+		runtime, err := newAuthorization(cfg, mgr, &rest.Config{Host: "https://127.0.0.1:1"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -270,7 +301,7 @@ func TestNewAuthorization(t *testing.T) {
 		require.NoError(t, err)
 		cc.RestConfig.CAData = pem.EncodeToMemory(&pem.Block{Type: cert.CertificateBlockType, Bytes: upstream.Certificate().Raw})
 		mgr.GetFn = func(string) (*cluster.ClusterClient, error) { return cc, nil }
-		a, err := newAuthorization(cfg, mgr)
+		a, err := newAuthorization(cfg, mgr, cc.RestConfig)
 		require.NoError(t, err)
 		t.Cleanup(func() {
 			for _, reconciler := range a.reconcilers {
@@ -382,7 +413,7 @@ func TestServerStop(t *testing.T) {
 
 func TestAuthorizationRuntimeReady(t *testing.T) {
 	synced, _, _ := policyStore(t, nil)
-	unsynced, err := authorization.NewStore(fake.NewClientset(), authorization.StoreOptions{PolicyNamespace: "policies"})
+	unsynced, err := authorization.NewStore(fake.NewClientset(), fake.NewClientset(), authorization.StoreOptions{ClusterName: "one", PolicyNamespace: "policies"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +474,7 @@ func TestNewProviderConfigurations(t *testing.T) {
 			var reviews atomic.Int64
 			var unavailable atomic.Bool
 			unavailable.Store(true)
-			assignment, err := (authorization.Policy{Version: authorization.PolicySchemaVersion, Namespace: "team-a", Bindings: []authorization.Binding{{Kind: rbacv1.UserKind, Name: "editor", Role: authorization.RoleEditor}}}).ConfigMap("policies", nil, nil)
+			assignment, err := (authorization.Policy{Version: authorization.PolicySchemaVersion, Namespace: "team-a", Bindings: []authorization.Binding{{Kind: rbacv1.UserKind, Name: "editor", Role: authorization.RoleEditor}}}).ConfigMap("c1", "policies", nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -452,7 +483,7 @@ func TestNewProviderConfigurations(t *testing.T) {
 			ns := corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "namespace-uid", Labels: map[string]string{consts.ManagedNameSpaceLabelKey: consts.ManagedLabelValue}}}
 			destination := ns.DeepCopy()
 			destination.Name = "team-b"
-			destinationAssignment, err := (authorization.Policy{Version: authorization.PolicySchemaVersion, Namespace: "team-b", Bindings: []authorization.Binding{{Kind: rbacv1.UserKind, Name: "editor", Role: authorization.RoleEditor}}}).ConfigMap("policies", nil, nil)
+			destinationAssignment, err := (authorization.Policy{Version: authorization.PolicySchemaVersion, Namespace: "team-b", Bindings: []authorization.Binding{{Kind: rbacv1.UserKind, Name: "editor", Role: authorization.RoleEditor}}}).ConfigMap("c1", "policies", nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -602,7 +633,9 @@ func newProviderServer(t *testing.T, path string, home *rest.Config) *Server {
 			t.Fatal(err)
 		}
 	}
-	srv, err := New(cfg, "dev", manager, mgr, policyRegistry(t, true), zap.NewNop())
+	srv, err := newServer(cfg, "dev", manager, mgr, policyRegistry(t, true), zap.NewNop(), serverOptions{}, func() (*rest.Config, error) {
+		return home, nil
+	})
 	if err != nil {
 		t.Fatalf("New(%s) = %v", cfg.Auth.Mode, err)
 	}

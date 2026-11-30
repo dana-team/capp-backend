@@ -166,7 +166,7 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 			}
 
 			namespaceDetail := decision.isNamespaceDetail()
-			state, err := target.authorizeNamespace(namespace, caller, cred.ImpersonateGroups, rule.AllowedRoles, namespaceDetail && decision.operator)
+			state, err := target.authorizeNamespace(namespace, caller, cred.ImpersonateGroups, rule.AllowedRoles, decision.operator, namespaceDetail)
 			decision.state = state
 			if err != nil {
 				respondPolicyError(c, err)
@@ -463,7 +463,7 @@ func auditPolicy(logger *zap.Logger, caller string, decision policyDecision, out
 			authority = auditAuthorityOperator
 		case Namespace, Migration:
 			authority = auditAuthorityPolicy
-			if decision.operator && decision.isNamespaceDetail() {
+			if decision.operator {
 				authority = auditAuthorityOperator
 			}
 		case Discovery, Aggregate:
@@ -487,9 +487,12 @@ func (d policyDecision) isNamespaceDetail() bool {
 		(d.method == http.MethodPost && d.route == namespacePath+driftAccept)
 }
 
-func (t Target) authorizeNamespace(namespace, caller string, groups, roles []string, operatorRead bool) (authorization.NamespaceState, error) {
-	if operatorRead {
+func (t Target) authorizeNamespace(namespace, caller string, groups, roles []string, operator, namespaceDetail bool) (authorization.NamespaceState, error) {
+	if operator && namespaceDetail {
 		return authorization.NamespaceState{}, t.Store.CheckTarget(namespace)
+	}
+	if operator {
+		return t.Store.AuthorizeOperator(namespace, caller)
 	}
 	return t.Store.Authorize(namespace, caller, groups, roles)
 }

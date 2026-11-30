@@ -24,6 +24,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
+	"k8s.io/client-go/rest"
 )
 
 // Server wraps the http.Server and exposes a clean Start/Stop API.
@@ -66,6 +67,19 @@ func New(
 	for _, opt := range opts {
 		opt(&options)
 	}
+	return newServer(cfg, version, authMgr, clusterMgr, registry, logger, options, rest.InClusterConfig)
+}
+
+func newServer(
+	cfg *config.Config,
+	version string,
+	authMgr auth.AuthManager,
+	clusterMgr cluster.ClusterManager,
+	registry *resources.Registry,
+	logger *zap.Logger,
+	options serverOptions,
+	originConfig func() (*rest.Config, error),
+) (*Server, error) {
 	var authorization *authorizationRuntime
 	var rules *policy.Routes
 	if cfg.Authorization.Mode == config.AuthorizationModeBackendPolicy {
@@ -78,7 +92,11 @@ func New(
 		if err != nil {
 			return nil, err
 		}
-		authorization, err = newAuthorization(cfg, clusterMgr)
+		origin, err := originConfig()
+		if err != nil {
+			return nil, fmt.Errorf("origin policy configuration: %w", err)
+		}
+		authorization, err = newAuthorization(cfg, clusterMgr, origin)
 		if err != nil {
 			return nil, err
 		}

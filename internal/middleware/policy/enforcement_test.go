@@ -197,7 +197,11 @@ func TestNew(t *testing.T) {
 			}
 			require.Equal(t, tt.operator, fields["operator"])
 			if called {
-				require.Equal(t, "policy", fields["authority"])
+				wantAuthority := "policy"
+				if tt.operator {
+					wantAuthority = "operator"
+				}
+				require.Equal(t, wantAuthority, fields["authority"])
 			} else {
 				require.Equal(t, "none", fields["authority"])
 			}
@@ -222,7 +226,7 @@ func TestNew(t *testing.T) {
 func TestNewOperators(t *testing.T) {
 	store, observations := policyStore(t, nil)
 	unobserved := fake.NewClientset()
-	unsynced, err := authorization.NewStore(unobserved, authorization.StoreOptions{PolicyNamespace: "capp-system"})
+	unsynced, err := authorization.NewStore(unobserved, unobserved, authorization.StoreOptions{ClusterName: "c1", PolicyNamespace: "capp-system"})
 	require.NoError(t, err)
 	for _, tt := range []struct {
 		name, user, method, suffix, clusterName string
@@ -246,10 +250,10 @@ func TestNewOperators(t *testing.T) {
 		{name: "operator configuration is cluster scoped", user: "bob", operatorUsers: []string{"bob"}, clusterName: "c2", method: http.MethodPut, status: http.StatusForbidden},
 		{name: "protected target", user: "bob", operatorUsers: []string{"bob"}, method: http.MethodDelete, suffix: "/capp-system", status: http.StatusForbidden},
 		{name: "invalid target", user: "bob", operatorUsers: []string{"bob"}, method: http.MethodPut, suffix: "/Bad_Name", status: http.StatusForbidden},
-		{name: "operator has no resource grant", user: "bob", operatorUsers: []string{"bob"}, synced: true, method: http.MethodGet, suffix: "/team-a/configmaps/item", status: http.StatusForbidden},
+		{name: "operator edits managed namespace resources", user: "bob", operatorUsers: []string{"bob"}, synced: true, method: http.MethodDelete, suffix: "/team-a/configmaps/item", status: http.StatusOK},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			target := requestpolicy.Target{Store: unsynced, OperatorUsers: tt.operatorUsers, OperatorGroups: tt.operatorGroups}
+			target := requestpolicy.Target{Store: unsynced, ExecutionClient: testutil.FakeClient(t), OperatorUsers: tt.operatorUsers, OperatorGroups: tt.operatorGroups}
 			if tt.synced {
 				target.Store = store
 			}
@@ -276,6 +280,11 @@ func TestNewOperators(t *testing.T) {
 			called := false
 			handler := func(c *gin.Context) {
 				called = true
+				if strings.Contains(c.FullPath(), "/configmaps/") {
+					require.True(t, requestpolicy.RequireExecution(c))
+					c.Status(http.StatusOK)
+					return
+				}
 				operator, _, allowed := requestpolicy.RequireNamespaceAccess(c)
 				require.True(t, allowed)
 				require.True(t, operator)
@@ -410,7 +419,7 @@ func TestNewObservation(t *testing.T) {
 		})
 	}
 	t.Run("unsynchronized observations", func(t *testing.T) {
-		store, err := authorization.NewStore(fake.NewClientset(), authorization.StoreOptions{PolicyNamespace: "capp-system"})
+		store, err := authorization.NewStore(fake.NewClientset(), fake.NewClientset(), authorization.StoreOptions{ClusterName: "c1", PolicyNamespace: "capp-system"})
 		require.NoError(t, err)
 		r := policyRouter(t, policyIdentity("alice"), policyManager(t, nil), requestpolicy.Target{Store: store}, zap.NewNop())
 		r.GET("/api/v1/clusters/:cluster/namespaces/:namespace/configmaps", func(*gin.Context) { t.Error("denied handler ran") })
@@ -449,7 +458,7 @@ func TestNewExecutionNamespace(t *testing.T) {
 func policyStore(t *testing.T, change func(*corev1.ConfigMap, *corev1.Namespace)) (*authorization.Store, *fake.Clientset) {
 	t.Helper()
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
-		Name: "capp-assignment-team-a", Namespace: "capp-system", UID: "policy-uid", ResourceVersion: "1",
+		Name: authorization.PolicyName("c1", "team-a"), Namespace: "capp-system", UID: "policy-uid", ResourceVersion: "1",
 		Labels:      map[string]string{"rcs.dana.io/authorization": "backend-policy"},
 		Annotations: map[string]string{authorization.NamespaceUIDAnnotation: "namespace-uid"},
 	}, Data: map[string]string{"policy.json": `{"version":1,"namespace":"team-a","bindings":[{"kind":"User","name":"alice","role":"viewer"},{"kind":"User","name":"editor","role":"editor"},{"kind":"Group","name":"developers","role":"editor"}]}`}}
@@ -458,7 +467,7 @@ func policyStore(t *testing.T, change func(*corev1.ConfigMap, *corev1.Namespace)
 		change(cm, ns)
 	}
 	observations := fake.NewClientset(cm, ns)
-	store, err := authorization.NewStore(observations, authorization.StoreOptions{PolicyNamespace: cm.Namespace})
+	store, err := authorization.NewStore(observations, observations, authorization.StoreOptions{ClusterName: "c1", PolicyNamespace: cm.Namespace})
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)

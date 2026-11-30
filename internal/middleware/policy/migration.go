@@ -58,7 +58,7 @@ func migrationClients(mgr cluster.ClusterManager, targets map[string]Target, rol
 	}
 	destination.identity = cred
 	destination.operator = target.isOperator(cred.ImpersonateUser, cred.ImpersonateGroups)
-	destination.state, err = target.Store.Authorize(namespace, cred.ImpersonateUser, cred.ImpersonateGroups, roles)
+	destination.state, err = target.authorizeNamespace(namespace, cred.ImpersonateUser, cred.ImpersonateGroups, roles, destination.operator, false)
 	if err != nil {
 		return nil, nil, authorization.ErrDenied
 	}
@@ -80,5 +80,5 @@ func migrationClients(mgr cluster.ClusterManager, targets map[string]Target, rol
 		return nil, nil, authorization.ErrUnavailable
 	}
 	outcome = auditOutcomeAllowed
-	return client.NewNamespacedClient(sourceClient, source.namespace), client.NewNamespacedClient(target.ExecutionClient, destination.state.Namespace.Name), nil
+	return client.NewNamespacedClient(sourceClient, source.namespace), client.NewNamespacedClient(target.ExecutionClient, namespace), nil
 }

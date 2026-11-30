@@ -83,7 +83,13 @@ func listAggregate(c *gin.Context, list client.ObjectList, target Target, cred a
 	if target.Store == nil {
 		return authorization.ErrUnavailable
 	}
-	states, synced := target.Store.Eligible(cred.ImpersonateUser, cred.ImpersonateGroups, roles)
+	var states []authorization.NamespaceState
+	var synced bool
+	if decision.operator {
+		states, synced = target.Store.OperatorEligible()
+	} else {
+		states, synced = target.Store.Eligible(cred.ImpersonateUser, cred.ImpersonateGroups, roles)
+	}
 	if !synced {
 		return authorization.ErrUnavailable
 	}
@@ -171,7 +177,13 @@ type aggregateAudit struct {
 }
 
 func recheckAggregate(target Target, cred auth.ClusterCredential, roles []string, original authorization.NamespaceState, decision policyDecision, logger *zap.Logger, lastAudit *aggregateAudit) (bool, error) {
-	state, err := target.Store.Authorize(original.Namespace.Name, cred.ImpersonateUser, cred.ImpersonateGroups, roles)
+	state := original
+	var err error
+	if decision.operator {
+		err = target.Store.CheckTarget(original.Namespace.Name)
+	} else {
+		state, err = target.Store.Authorize(original.Namespace.Name, cred.ImpersonateUser, cred.ImpersonateGroups, roles)
+	}
 	if state.Reason == authorization.CacheNotReady {
 		return false, authorization.ErrUnavailable
 	}

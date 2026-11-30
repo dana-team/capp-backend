@@ -111,6 +111,32 @@ func TestStoreLookupSnapshot(t *testing.T) {
 	require.True(t, unchanged.Allows("alice", nil, []string{RoleEditor}))
 }
 
+func TestStoreAuthorizeOperator(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		change    func(*corev1.ConfigMap, *corev1.Namespace)
+		wantError error
+	}{
+		{name: "ready namespace without a binding"},
+		{name: "unmanaged namespace", change: func(_ *corev1.ConfigMap, ns *corev1.Namespace) { ns.Labels = nil }, wantError: ErrDenied},
+		{name: "pending namespace association", change: func(cm *corev1.ConfigMap, _ *corev1.Namespace) { cm.Annotations = nil }, wantError: ErrUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cm, ns := readyObjects("team-a")
+			if tt.change != nil {
+				tt.change(cm, ns)
+			}
+			state, err := staticStore(t, cm, ns).AuthorizeOperator(ns.Name, "operator")
+			if tt.wantError != nil {
+				require.ErrorIs(t, err, tt.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.True(t, state.Ready())
+		})
+	}
+}
+
 func TestStoreEligible(t *testing.T) {
 	cm, ns := readyObjects("team-a")
 	s := staticStore(t, cm, ns)
@@ -147,10 +173,32 @@ func TestStoreEligible(t *testing.T) {
 	require.Equal(t, PolicyInvalid, s.Lookup(ns.Name).Reason)
 }
 
+func TestStoreOperatorEligible(t *testing.T) {
+	cm, ns := readyObjects("team-a")
+	s := staticStore(t, cm, ns)
+	withoutPolicy := ns.DeepCopy()
+	withoutPolicy.Name = "team-b"
+	withoutPolicy.UID = "team-b"
+	require.NoError(t, s.informers[namespaces].GetIndexer().Add(withoutPolicy))
+	protected := ns.DeepCopy()
+	protected.Name = cm.Namespace
+	protected.UID = "protected"
+	require.NoError(t, s.informers[namespaces].GetIndexer().Add(protected))
+
+	got, complete := s.OperatorEligible()
+	require.True(t, complete)
+	require.Len(t, got, 2)
+	require.Equal(t, []string{"team-a", "team-b"}, []string{got[0].Namespace.Name, got[1].Namespace.Name})
+	for _, state := range got {
+		require.True(t, state.Ready())
+		require.Empty(t, state.Bindings())
+	}
+}
+
 func TestNewStore(t *testing.T) {
 	cm, ns := readyObjects("team-a")
 	prefixes := []string{"system:"}
-	s, err := NewStore(fake.NewClientset(), StoreOptions{PolicyNamespace: cm.Namespace, RestrictedBindingNamePrefixes: prefixes})
+	s, err := NewStore(fake.NewClientset(), fake.NewClientset(), StoreOptions{ClusterName: "c1", PolicyNamespace: cm.Namespace, RestrictedBindingNamePrefixes: prefixes})
 	require.NoError(t, err)
 	prefixes[0] = "changed:"
 	s.synced = true
@@ -170,14 +218,14 @@ func TestNewStore(t *testing.T) {
 	require.True(t, complete)
 	require.Empty(t, eligible)
 
-	_, err = NewStore(fake.NewClientset(), StoreOptions{PolicyNamespace: cm.Namespace, RestrictedBindingNamePrefixes: []string{""}})
+	_, err = NewStore(fake.NewClientset(), fake.NewClientset(), StoreOptions{ClusterName: "c1", PolicyNamespace: cm.Namespace, RestrictedBindingNamePrefixes: []string{""}})
 	require.ErrorContains(t, err, "empty prefix")
 }
 
 func TestStoreRun(t *testing.T) {
 	cm, ns := readyObjects("team-a")
 	client := fake.NewClientset(cm, ns)
-	s, err := NewStore(client, StoreOptions{PolicyNamespace: cm.Namespace})
+	s, err := NewStore(client, client, StoreOptions{ClusterName: "c1", PolicyNamespace: cm.Namespace})
 	require.NoError(t, err)
 	var readyNotification atomic.Bool
 	s.options.OnChange = func(namespace string) {
@@ -221,7 +269,7 @@ func TestStoreRun(t *testing.T) {
 func TestStoreNamespaceRecreation(t *testing.T) {
 	cm, ns := readyObjects("team-a")
 	client := fake.NewClientset(cm, ns)
-	s, err := NewStore(client, StoreOptions{PolicyNamespace: cm.Namespace})
+	s, err := NewStore(client, client, StoreOptions{ClusterName: "c1", PolicyNamespace: cm.Namespace})
 	require.NoError(t, err)
 	_, _ = runStore(t, s)
 	require.Eventually(t, func() bool { return s.Lookup(ns.Name).Ready() }, 5*time.Second, time.Millisecond)
@@ -238,7 +286,7 @@ func TestStoreNamespaceLabelChanges(t *testing.T) {
 	cm, ns := readyObjects("team-a")
 	ns.Labels = nil
 	client := fake.NewClientset(cm, ns)
-	s, err := NewStore(client, StoreOptions{PolicyNamespace: cm.Namespace})
+	s, err := NewStore(client, client, StoreOptions{ClusterName: "c1", PolicyNamespace: cm.Namespace})
 	require.NoError(t, err)
 	_, _ = runStore(t, s)
 	require.Eventually(t, func() bool {
@@ -283,7 +331,7 @@ func TestStoreObservationRecovery(t *testing.T) {
 				}
 				return false, nil, nil
 			})
-			s, err := NewStore(client, StoreOptions{PolicyNamespace: cm.Namespace})
+			s, err := NewStore(client, client, StoreOptions{ClusterName: "c1", PolicyNamespace: cm.Namespace})
 			require.NoError(t, err)
 			_, _ = runStore(t, s)
 			require.Eventually(t, func() bool { return len(s.Health().Degraded) > 0 }, 5*time.Second, time.Millisecond)
@@ -315,7 +363,7 @@ func TestStoreRelistRemovals(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	s, err := NewStore(client, StoreOptions{PolicyNamespace: cm.Namespace})
+	s, err := NewStore(client, client, StoreOptions{ClusterName: "c1", PolicyNamespace: cm.Namespace})
 	require.NoError(t, err)
 	_, _ = runStore(t, s)
 	require.Eventually(t, func() bool { return s.Lookup(ns.Name).Ready() && watching.Load() }, 5*time.Second, time.Millisecond)
@@ -363,7 +411,7 @@ func TestStoreIsolation(t *testing.T) {
 
 func staticStore(t *testing.T, cm *corev1.ConfigMap, ns *corev1.Namespace) *Store {
 	t.Helper()
-	s, err := NewStore(fake.NewClientset(), StoreOptions{PolicyNamespace: cm.Namespace})
+	s, err := NewStore(fake.NewClientset(), fake.NewClientset(), StoreOptions{ClusterName: "c1", PolicyNamespace: cm.Namespace})
 	require.NoError(t, err)
 	for i, obj := range []runtime.Object{cm, ns} {
 		require.NoError(t, s.informers[i].GetIndexer().Add(obj))
@@ -385,7 +433,7 @@ func runStore(t *testing.T, s *Store) (context.CancelFunc, <-chan error) {
 func readyObjects(namespace string) (*corev1.ConfigMap, *corev1.Namespace) {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, UID: types.UID(namespace + "-uid"), Labels: map[string]string{consts.ManagedNameSpaceLabelKey: consts.ManagedLabelValue}}}
 	cm := assignmentConfigMap(fmt.Sprintf(`{"version":1,"namespace":%q,"bindings":[{"kind":"User","name":"alice","role":"viewer"},{"kind":"Group","name":"developers","role":"editor"}]}`, namespace))
-	cm.Name = assignmentNamePrefix + namespace
+	cm.Name = PolicyName("c1", namespace)
 	cm.UID = types.UID(namespace + "-policy")
 	cm.Annotations = map[string]string{NamespaceUIDAnnotation: string(ns.UID)}
 
@@ -432,7 +480,7 @@ func TestStoreIdentityReplacement(t *testing.T) {
 func TestStoreRestrictions(t *testing.T) {
 	for _, namespace := range []string{"team-a", "capp-system"} {
 		cm, ns := readyObjects(namespace)
-		s, err := NewStore(fake.NewClientset(), StoreOptions{PolicyNamespace: "capp-system", ProtectedNamespaces: []string{"team-a"}})
+		s, err := NewStore(fake.NewClientset(), fake.NewClientset(), StoreOptions{ClusterName: "c1", PolicyNamespace: "capp-system", ProtectedNamespaces: []string{"team-a"}})
 		require.NoError(t, err)
 		for i, obj := range []runtime.Object{cm, ns} {
 			require.NoError(t, s.informers[i].GetIndexer().Add(obj))
