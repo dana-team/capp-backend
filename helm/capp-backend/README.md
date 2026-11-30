@@ -38,6 +38,8 @@ namespaces and `allowedNamespaces`. Operator lists do not change the role's gran
 Kubernetes-mode RBAC is unchanged. Keep backend identities and credentials outside
 user-manageable namespaces and prevent workloads from using them.
 
+In backend-policy mode, provision each configured `policyNamespace` on the cluster running capp-backend before installing the chart. The chart grants the backend service account policy ConfigMap access in those namespaces and permission to check those namespaces. Target clusters do not need policy storage; their configured credentials continue to handle namespace, quota and workload operations. Multiple targets can share an origin policy namespace because policy names include the target identity.
+
 ## Identity review permissions
 
 Backend-policy grants depend on the authentication provider:

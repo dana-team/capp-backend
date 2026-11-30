@@ -175,7 +175,7 @@ func TestBackendPolicyExecutionForbidden(t *testing.T) {
 func policyStore(t *testing.T, change func(*corev1.ConfigMap, *corev1.Namespace)) (*authorization.Store, *fake.Clientset, *corev1.ConfigMap) {
 	t.Helper()
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
-		Name: "capp-assignment-team-a", Namespace: "capp-system", UID: "policy-uid", ResourceVersion: "1",
+		Name: authorization.PolicyName("c1", "team-a"), Namespace: "capp-system", UID: "policy-uid", ResourceVersion: "1",
 		Labels:      map[string]string{"rcs.dana.io/authorization": "backend-policy"},
 		Annotations: map[string]string{authorization.NamespaceUIDAnnotation: "namespace-uid"},
 	}, Data: map[string]string{"policy.json": `{"version":1,"namespace":"team-a","bindings":[{"kind":"User","name":"alice","role":"viewer"},{"kind":"User","name":"editor","role":"editor"},{"kind":"Group","name":"developers","role":"editor"}]}`}}
@@ -184,7 +184,7 @@ func policyStore(t *testing.T, change func(*corev1.ConfigMap, *corev1.Namespace)
 		change(cm, ns)
 	}
 	observations := fake.NewClientset(cm, ns)
-	store, err := authorization.NewStore(observations, authorization.StoreOptions{PolicyNamespace: cm.Namespace})
+	store, err := authorization.NewStore(observations, observations, authorization.StoreOptions{ClusterName: "c1", PolicyNamespace: cm.Namespace})
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -458,6 +458,7 @@ func TestBackendPolicyProviderRoutes(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					var effects atomic.Int64
+					policyName := authorization.PolicyName("c1", "new")
 					p := newPolicyProvider(t, mode, map[string]authv1.UserInfo{"c1": tc.user}, func(w http.ResponseWriter, r *http.Request) {
 						w.Header().Set("Content-Type", runtime.ContentTypeJSON)
 						var body any
@@ -479,7 +480,9 @@ func TestBackendPolicyProviderRoutes(t *testing.T) {
 						case "/api/v1/namespaces/team-a/configmaps/item":
 							effects.Add(1)
 							body = corev1.ConfigMap{TypeMeta: metav1.TypeMeta{APIVersion: corev1.SchemeGroupVersion.String(), Kind: "ConfigMap"}, ObjectMeta: metav1.ObjectMeta{Name: "item", Namespace: "team-a", Labels: map[string]string{consts.ManagedLabelKey: consts.ManagedLabelValue}}}
-						case "/api/v1/namespaces/new", "/api/v1/namespaces/capp-system/configmaps/capp-assignment-new":
+						case "/api/v1/namespaces/capp-system":
+							body = corev1.Namespace{TypeMeta: metav1.TypeMeta{APIVersion: corev1.SchemeGroupVersion.String(), Kind: "Namespace"}, ObjectMeta: metav1.ObjectMeta{Name: "capp-system"}}
+						case "/api/v1/namespaces/new", "/api/v1/namespaces/capp-system/configmaps/" + policyName:
 							effects.Add(1)
 							w.WriteHeader(http.StatusNotFound)
 							body = metav1.Status{TypeMeta: metav1.TypeMeta{APIVersion: metav1.Unversioned.String(), Kind: "Status"}, Status: metav1.StatusFailure, Reason: metav1.StatusReasonNotFound, Code: http.StatusNotFound}
@@ -504,7 +507,7 @@ func TestBackendPolicyProviderRoutes(t *testing.T) {
 					group := router.Group("/api/v1/clusters/:cluster")
 					configmaps.New().RegisterRoutes(group)
 					newCappsHandler(t, nil, config.ObservabilityConfig{}).RegisterRoutes(group)
-					admin, err := nshandler.NewAdministration(p.clients["c1"].Resources, "capp-system", nil, nil)
+					admin, err := nshandler.NewAdministration(p.clients["c1"].Resources, p.clients["c1"].Resources, "c1", "capp-system", nil, nil)
 					if err != nil {
 						t.Fatal(err)
 					}

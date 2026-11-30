@@ -45,7 +45,7 @@ func TestHandlerCreateManagedNamespace(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var writes []string
-			storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			storage := lifecycleClient(t, interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 				switch obj.(type) {
 				case *corev1.Namespace:
 					obj.SetUID("created-uid")
@@ -70,7 +70,7 @@ func TestHandlerCreateManagedNamespace(t *testing.T) {
 			require.NoError(t, storage.Get(t.Context(), client.ObjectKeyFromObject(ns), ns))
 			require.Equal(t, consts.ManagedLabelValue, ns.Labels[consts.ManagedNameSpaceLabelKey])
 			require.NoError(t, storage.Get(t.Context(), client.ObjectKeyFromObject(cm), cm))
-			assignment, err := authorization.ParseAssignment(cm, "capp-system", nil, nil)
+			assignment, err := authorization.ParseAssignment(cm, "c1", "capp-system", nil, nil)
 			require.NoError(t, err)
 			require.Equal(t, tc.bindings, assignment.Bindings())
 			require.Equal(t, string(ns.UID), cm.Annotations[authorization.NamespaceUIDAnnotation])
@@ -96,7 +96,7 @@ func TestHandlerCreateManagedNamespaceValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{
+			storage := lifecycleClient(t, interceptor.Funcs{
 				Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
 					calls++
 					return errors.New("unexpected read")
@@ -122,7 +122,7 @@ func TestHandlerCreateManagedNamespaceConflicts(t *testing.T) {
 				existing = cm
 			}
 			writes := 0
-			storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
+			storage := lifecycleClient(t, interceptor.Funcs{Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
 				writes++
 				return nil
 			}}, existing)
@@ -137,7 +137,7 @@ func TestHandlerCreateManagedNamespaceRecovery(t *testing.T) {
 	for _, failedStep := range []string{"quota", "policy"} {
 		t.Run(failedStep, func(t *testing.T) {
 			fail := true
-			storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			storage := lifecycleClient(t, interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 				// Fake storage does not allocate namespace UIDs.
 				if ns, ok := obj.(*corev1.Namespace); ok {
 					ns.UID = "created-uid"
@@ -180,7 +180,7 @@ func TestHandlerCreateManagedNamespaceRecovery(t *testing.T) {
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			_, policy := membershipObjects(t, []authorization.Binding{})
 			require.NoError(t, storage.Get(t.Context(), client.ObjectKeyFromObject(policy), policy))
-			assignment, err := authorization.ParseAssignment(policy, "capp-system", nil, nil)
+			assignment, err := authorization.ParseAssignment(policy, "c1", "capp-system", nil, nil)
 			require.NoError(t, err)
 			require.True(t, assignment.Allows("alice", nil, []string{authorization.RoleEditor}))
 		})
@@ -194,7 +194,7 @@ func TestHandlerUpdateManagedNamespaceQuota(t *testing.T) {
 	quota.Annotations = map[string]string{"keep": "value"}
 	quota.Status.Used = corev1.ResourceList{corev1.ResourceLimitsCPU: resource.MustParse("3")}
 	var writes []string
-	storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+	storage := lifecycleClient(t, interceptor.Funcs{Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 		switch obj.(type) {
 		case *corev1.ResourceQuota:
 			writes = append(writes, "quota")
@@ -226,7 +226,7 @@ func TestHandlerUpdateManagedNamespaceQuota(t *testing.T) {
 func TestHandlerUpdateManagedNamespaceQuotaPartialFailure(t *testing.T) {
 	ns, cm := membershipObjects(t, []authorization.Binding{})
 	writes := 0
-	storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
+	storage := lifecycleClient(t, interceptor.Funcs{Update: func(context.Context, client.WithWatch, client.Object, ...client.UpdateOption) error {
 		writes++
 		return k8serrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, cm.Name, errors.New("private conflict"))
 	}}, ns, cm)
@@ -246,7 +246,7 @@ func TestHandlerUpdateManagedNamespaceQuotaPartialFailure(t *testing.T) {
 	quota := &corev1.ResourceQuota{}
 	require.NoError(t, storage.Get(t.Context(), client.ObjectKey{Name: ns.Name + "-quota", Namespace: ns.Name}, quota))
 	require.NoError(t, storage.Get(t.Context(), client.ObjectKeyFromObject(cm), cm))
-	assignment, err := authorization.ParseAssignment(cm, "capp-system", nil, nil)
+	assignment, err := authorization.ParseAssignment(cm, "c1", "capp-system", nil, nil)
 	require.NoError(t, err)
 	require.Empty(t, assignment.Bindings())
 }
@@ -459,7 +459,7 @@ func TestHandlerUpdateManagedNamespaceQuotaFailure(t *testing.T) {
 				require.IsType(t, &corev1.ResourceQuota{}, obj, "policy must not be written after a quota failure")
 				return k8serrors.NewForbidden(schema.GroupResource{Resource: "resourcequotas"}, obj.GetName(), errors.New("private infrastructure denial"))
 			}
-			storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{
+			storage := lifecycleClient(t, interceptor.Funcs{
 				Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
 					return reject(obj)
 				},
@@ -478,7 +478,7 @@ func TestHandlerUpdateManagedNamespaceQuotaFailure(t *testing.T) {
 
 func TestHandlerUpdateManagedNamespaceQuotaOnly(t *testing.T) {
 	ns, _ := membershipObjects(t, []authorization.Binding{})
-	storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+	storage := lifecycleClient(t, interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 		require.IsType(t, &corev1.ResourceQuota{}, obj, "omitted membership must not initialize policy")
 		return c.Create(ctx, obj, opts...)
 	}}, ns)
@@ -503,7 +503,7 @@ func TestHandlerUpdateManagedNamespaceImmutablePolicyQuota(t *testing.T) {
 			immutable := true
 			cm.Immutable = &immutable
 			writes := 0
-			storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{
+			storage := lifecycleClient(t, interceptor.Funcs{
 				Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 					require.IsType(t, &corev1.ResourceQuota{}, obj)
 					writes++
@@ -522,7 +522,7 @@ func TestHandlerUpdateManagedNamespaceImmutablePolicyQuota(t *testing.T) {
 }
 
 func TestHandlerCreateManagedNamespaceRecreated(t *testing.T) {
-	storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+	storage := lifecycleClient(t, interceptor.Funcs{Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 		if ns, ok := obj.(*corev1.Namespace); ok {
 			ns.UID = "created-uid"
 			if err := c.Create(ctx, ns, opts...); err != nil {
@@ -542,6 +542,13 @@ func TestHandlerCreateManagedNamespaceRecreated(t *testing.T) {
 	_, cm := membershipObjects(t, []authorization.Binding{})
 	require.NoError(t, storage.Get(t.Context(), client.ObjectKeyFromObject(cm), cm))
 	require.Equal(t, "created-uid", cm.Annotations[authorization.NamespaceUIDAnnotation])
+}
+
+// lifecycleClient provides provisioned policy storage for lifecycle operations.
+func lifecycleClient(t *testing.T, funcs interceptor.Funcs, objects ...client.Object) client.Client {
+	t.Helper()
+	objects = append(objects, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "capp-system"}})
+	return testutil.FakeClientWithInterceptors(t, funcs, objects...)
 }
 
 func TestHandlerAuditNamespaceOperation(t *testing.T) {
