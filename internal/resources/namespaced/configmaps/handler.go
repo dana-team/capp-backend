@@ -107,7 +107,13 @@ func (h *Handler) listAll(c *gin.Context) {
 		return
 	}
 	drifts, missing := h.tracker.InspectAll(c, desiredstate.KindConfigMap, tracking.Objects(configMapList.Items))
-	missing = h.tracker.FindUnlisted(c, desiredstate.KindConfigMap, missing, namespaced.ClusterReader(c), newConfigMap, unmanaged)
+	if len(missing) > 0 {
+		unmanagedList := &corev1.ConfigMapList{}
+		if !namespaced.ListAll(c, unmanagedList, unmanaged) {
+			return
+		}
+		missing = h.tracker.Unlisted(c, desiredstate.KindConfigMap, missing, tracking.Objects(unmanagedList.Items))
+	}
 	c.JSON(http.StatusOK, convertToResponseList(configMapList.Items, drifts, missing))
 }
 

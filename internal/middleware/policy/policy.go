@@ -46,6 +46,8 @@ const reasonPolicyUnavailable = "POLICY_UNAVAILABLE"
 type Target struct {
 	Store           *authorization.Store
 	ExecutionClient client.Client
+	PodLogs         cluster.PodLogs
+	PodStream       cluster.PodStream
 	OperatorUsers   []string
 	OperatorGroups  []string
 }
@@ -71,16 +73,10 @@ type policyDecision struct {
 // must use their category-specific authorization before accessing resources.
 func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterManager, routes *Routes, targets map[string]Target, logger *zap.Logger) gin.HandlerFunc {
 	sharedIdentity := authMode == config.AuthModeLDAP || authMode == config.AuthModeOpenShift
-	targets = maps.Clone(targets)
-	for name, target := range targets {
-		target.OperatorUsers = slices.Clone(target.OperatorUsers)
-		target.OperatorGroups = slices.Clone(target.OperatorGroups)
-		targets[name] = target
-	}
+	targets = cloneTargets(targets)
 	return func(c *gin.Context) {
 		c.Set(string(backendPolicyKey), true)
 		delete(c.Keys, string(middleware.K8sClientKey))
-		delete(c.Keys, string(middleware.AdminK8sClientKey))
 		delete(c.Keys, string(policyDecisionKey))
 		delete(c.Keys, string(policyDeniedKey))
 		delete(c.Keys, string(middleware.CredentialKey))
@@ -140,70 +136,93 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 			}
 		}
 
-		switch rule.Category {
-		case Administration:
-			decision.namespace = c.Param("namespace")
-			if target.Store == nil {
-				respondPolicyError(c, authorization.ErrUnavailable)
-				return
-			}
-			if decision.namespace != "" || c.Request.Method != http.MethodPost {
-				if err := target.Store.CheckTarget(decision.namespace); err != nil {
-					respondPolicyError(c, err)
-					return
-				}
-			}
-		case Namespace, Migration:
-			namespace := c.Param("namespace")
-			if len(validation.ValidateNamespaceName(namespace, false)) != 0 {
-				respondPolicyError(c, authorization.ErrDenied)
-				return
-			}
-			decision.namespace = namespace
-			if target.Store == nil {
-				respondPolicyError(c, authorization.ErrUnavailable)
-				return
-			}
-
-			namespaceDetail := decision.isNamespaceDetail()
-			state, err := target.authorizeNamespace(namespace, caller, cred.ImpersonateGroups, rule.AllowedRoles, namespaceDetail && decision.operator)
-			decision.state = state
-			if err != nil {
-				respondPolicyError(c, err)
-				return
-			}
-			switch {
-			case rule.Category == Migration:
-				decision.prepareMigration = func(clusterName, namespace string) (client.Client, client.Client, error) {
-					return migrationClients(clusterMgr, targets, rule.AllowedRoles, decision, clusterName, namespace, logger)
-				}
-			case !namespaceDetail:
-				if target.ExecutionClient == nil {
-					respondPolicyError(c, authorization.ErrUnavailable)
-					return
-				}
-				c.Set(string(middleware.K8sClientKey), client.NewNamespacedClient(target.ExecutionClient, namespace))
-			}
-
-		case Discovery:
-			decision.discover = func(name string) ([]authorization.NamespaceState, bool, error) {
-				return identities.discover(clusterMgr, targets[name], rule.AllowedRoles, name, decision, logger)
-			}
-		case Aggregate:
-			decision.aggregate = func(c *gin.Context, list client.ObjectList, options ...client.ListOption) error {
-				return listAggregate(c, list, target, cred, rule.AllowedRoles, decision, logger, options...)
-			}
-			decision.aggregateNamespaces = func() ([]string, error) {
-				return eligibleNamespaces(target, cred, rule.AllowedRoles, decision)
-			}
-		default:
-			respondPolicyError(c, authorization.ErrDenied)
+		if !prepareDecision(c, &decision, identities, clusterMgr, targets, target, rule, cred, caller, logger) {
 			return
 		}
 		c.Set(string(policyDecisionKey), decision)
 		outcome = auditOutcomeAllowed
 		c.Next()
 	}
+}
+
+func prepareDecision(c *gin.Context, decision *policyDecision, identities *requestAuthentication, clusterMgr cluster.ClusterManager, targets map[string]Target, target Target, rule Rule, cred auth.ClusterCredential, caller string, logger *zap.Logger) bool {
+	switch rule.Category {
+	case Administration:
+		decision.namespace = c.Param("namespace")
+		if target.Store == nil {
+			respondPolicyError(c, authorization.ErrUnavailable)
+			return false
+		}
+		if decision.namespace != "" || c.Request.Method != http.MethodPost {
+			if err := target.Store.CheckTarget(decision.namespace); err != nil {
+				respondPolicyError(c, err)
+				return false
+			}
+		}
+	case Namespace, Migration:
+		namespace := c.Param("namespace")
+		if len(validation.ValidateNamespaceName(namespace, false)) != 0 {
+			respondPolicyError(c, authorization.ErrDenied)
+			return false
+		}
+		decision.namespace = namespace
+		if target.Store == nil {
+			respondPolicyError(c, authorization.ErrUnavailable)
+			return false
+		}
+
+		namespaceDetail := decision.isNamespaceDetail()
+		state, err := target.authorizeNamespace(namespace, caller, cred.ImpersonateGroups, rule.AllowedRoles, namespaceDetail && decision.operator)
+		decision.state = state
+		if err != nil {
+			respondPolicyError(c, err)
+			return false
+		}
+		switch {
+		case rule.Category == Migration:
+			decision.prepareMigration = func(clusterName, namespace string) (client.Client, client.Client, error) {
+				return migrationClients(clusterMgr, targets, rule.AllowedRoles, *decision, clusterName, namespace, logger)
+			}
+		case !namespaceDetail:
+			if target.ExecutionClient == nil {
+				respondPolicyError(c, authorization.ErrUnavailable)
+				return false
+			}
+			c.Set(string(middleware.K8sClientKey), client.NewNamespacedClient(target.ExecutionClient, namespace))
+			if target.PodLogs != nil {
+				c.Set(string(middleware.PodLogsKey), target.PodLogs)
+			}
+			if target.PodStream != nil {
+				c.Set(string(middleware.PodStreamKey), target.PodStream)
+			}
+		}
+
+	case Discovery:
+		decision.discover = func(name string) ([]authorization.NamespaceState, bool, error) {
+			return identities.discover(clusterMgr, targets[name], rule.AllowedRoles, name, *decision, logger)
+		}
+	case Aggregate:
+		decision.aggregate = func(c *gin.Context, list client.ObjectList, options ...client.ListOption) error {
+			return listAggregate(c, list, target, cred, rule.AllowedRoles, *decision, logger, options...)
+		}
+		decision.aggregateNamespaces = func() ([]string, error) {
+			return eligibleNamespaces(target, cred, rule.AllowedRoles, *decision)
+		}
+	default:
+		respondPolicyError(c, authorization.ErrDenied)
+		return false
+	}
+	return true
+}
+
+func cloneTargets(targets map[string]Target) map[string]Target {
+	targets = maps.Clone(targets)
+	for name, target := range targets {
+		target.OperatorUsers = slices.Clone(target.OperatorUsers)
+		target.OperatorGroups = slices.Clone(target.OperatorGroups)
+		targets[name] = target
+	}
+	return targets
 }
 
 func (d policyDecision) isGlobalDiscovery() bool {
@@ -374,13 +393,10 @@ func (a *requestAuthentication) discover(mgr cluster.ClusterManager, target Targ
 }
 
 // RequireExecution validates the request-local namespace decision before a
-// resource handler consumes its execution client. Kubernetes-mode requests pass through.
+// resource handler consumes its execution client. Missing policy context denies execution.
 func RequireExecution(c *gin.Context) bool {
-	if !c.GetBool(string(backendPolicyKey)) {
-		return true
-	}
 	decision, ok := requestPolicyDecision(c)
-	if !ok || decision.category != Namespace || decision.route == namespacePath || decision.isNamespaceDetail() {
+	if !Enabled(c) || !ok || decision.category != Namespace || decision.route == namespacePath {
 		respondPolicyError(c, authorization.ErrDenied)
 		return false
 	}
@@ -479,12 +495,8 @@ func auditPolicy(logger *zap.Logger, caller string, decision policyDecision, out
 	)
 }
 
-// isNamespaceDetail reports whether the request acts on the namespace itself
-// with the authority of a read. Accepting drift counts: it reads the namespace
-// and changes only the desired state store.
 func (d policyDecision) isNamespaceDetail() bool {
-	return (d.method == http.MethodGet && d.route == namespacePath) ||
-		(d.method == http.MethodPost && d.route == namespacePath+driftAccept)
+	return d.method == http.MethodGet && d.route == namespacePath
 }
 
 func (t Target) authorizeNamespace(namespace, caller string, groups, roles []string, operatorRead bool) (authorization.NamespaceState, error) {

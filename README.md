@@ -4,10 +4,10 @@
 
 ## Features
 
-- **Pluggable authentication** — Three modes: `passthrough`, `openshift` (OpenShift OAuth), and `ldap` (directory password login with backend-issued access tokens). All three support Kubernetes or backend-policy authorization.
+- **Pluggable authentication** — Three modes: `passthrough`, `openshift` (OpenShift OAuth), and `ldap` (directory password login with backend-issued access tokens). All three use backend-policy authorization.
 - **Multi-cluster support** — Configure any number of clusters; each is health-checked every 30 seconds.
 - **Capp CRUD** — Full create / read / update / delete for `Capp` resources across namespaces.
-- **Namespace listing** — Returns namespaces according to the active authorization mode and configured namespace boundary.
+- **Namespace listing** — Returns namespaces according to application assignments, operator authority and the configured namespace boundary.
 - **Interactive API docs** — Embedded [Scalar](https://scalar.com/) UI served at `/docs` alongside a raw OpenAPI 3.1 spec at `/openapi.yaml`. Both work in air-gapped environments (assets are compiled into the binary).
 - **Observability** — Structured JSON logging (zap), Prometheus metrics (`/metrics`), and optional OTLP tracing.
 - **Rate limiting** — Token-bucket rate limiter on all endpoints (configurable; on by default).
@@ -18,8 +18,8 @@
 
 - **Go** 1.25 or later (for building from source)
 - One or more Kubernetes/OpenShift clusters with the [`container-app-operator`](https://github.com/dana-team/container-app-operator) installed (provides the `rcs.dana.io/v1alpha1` API group)
-- For `openshift` auth mode: an OpenShift cluster with an OAuthClient registered and home-cluster TokenReview permission; target service accounts need impersonation permissions in Kubernetes mode or consolidated backend permissions in backend-policy mode
-- For `ldap` auth mode: direct LDAPS directory access, a search account, support for binding as the target user, Ed25519 signing keys, and per-cluster system credentials (impersonation permissions in Kubernetes mode; consolidated backend permissions in backend-policy mode)
+- For `openshift` auth mode: an OpenShift cluster with an OAuthClient registered and home-cluster TokenReview permission; target service accounts need consolidated backend permissions
+- For `ldap` auth mode: direct LDAPS directory access, a search account, support for binding as the target user, Ed25519 signing keys, and per-cluster backend credentials with consolidated backend permissions
 
 ## Getting Started
 
@@ -50,11 +50,7 @@ Configuration is loaded from a YAML file specified with the `--config` flag (e.g
 
 ### Authorization mode
 
-`authorization.mode` defaults to `kubernetes`. With LDAP, OpenShift or passthrough authentication, `backend-policy` uses application viewer/editor assignments and configured namespace operators, with one backend credential per cluster and no user impersonation. See the [adoption and operations guide](docs/backend-policy.md) for configuration, Secret-read access, infrastructure permissions, namespace API examples, and manual cutover/rollback. This describes the implementation in this source tree, not release availability or completed deployment validation.
-
-### Desired state and drift
-
-With `desiredState.enabled`, the backend records the desired state of Capps, ConfigMaps, Secrets and namespaces in MongoDB and reports drift when they are read. See the [desired state guide](docs/desired-state.md) for what is compared, how to resolve drift, how to enable it on an existing installation, and how to move off Git sync. The [design document](docs/desired-state-design.md) explains the decisions behind it.
+`authorization.mode: backend-policy` is required explicitly in YAML or through `CAPP_AUTHORIZATION_MODE`. Omitted, null, empty, `kubernetes` and unknown values fail startup; Helm likewise requires `config.authorization.mode: backend-policy`. Legacy Kubernetes authorization is retired. With LDAP, OpenShift or passthrough authentication, `backend-policy` uses application viewer/editor assignments and configured namespace operators, with one backend credential per cluster and no user impersonation. See the [adoption and operations guide](docs/backend-policy.md) for configuration, Secret-read access, infrastructure permissions, namespace API examples, and manual cutover/rollback. This describes the implementation in this source tree, not release availability or completed deployment validation.
 
 ### Full reference
 
@@ -107,7 +103,7 @@ auth:
     burst: 40
 
 authorization:
-  mode: kubernetes  # kubernetes | backend-policy (all three auth modes)
+  mode: backend-policy  # Required explicitly for all three auth modes
   restrictedBindingNamePrefixes: ["system:"]  # Required in backend-policy; [] disables prefix restrictions
 
 logging:
@@ -125,37 +121,38 @@ tracing:
   serviceName: "capp-backend"
   sampleRate: 0.1
 
-desiredState:
+gitops:
   enabled: false
-  mongo:
-    uri: ""                # mongodb:// or mongodb+srv://; inject via CAPP_DESIREDSTATE_MONGO_URI
-    database: "capp"
-    timeoutSeconds: 3      # bounds every MongoDB operation
-  encryption:
-    activeKeyID: ""        # key that encrypts new Secret values
-    keys: ""               # "<id>=<base64 of 32 bytes>,..."; inject via CAPP_DESIREDSTATE_ENCRYPTION_KEYS
-    versionKey: ""         # base64 of 32 bytes for liveVersion; inject via CAPP_DESIREDSTATE_ENCRYPTION_VERSIONKEY
+  repoURL: "https://github.com/org/capp-gitops.git"
+  branch: "main"
+  authMethod: "token"    # "token" or "ssh"
+  token: ""              # inject via CAPP_GITOPS_TOKEN
+  sshKeyPath: ""         # path to SSH private key (when authMethod is "ssh")
+  pathPrefix: "sites"    # prefix for values files in the repo
+  timeoutSeconds: 20     # timeout for each git sync/delete operation
 
 clusters:
   - name: "local"                 # Used as path parameter in /api/v1/clusters/:cluster
     displayName: "Local Cluster"  # Human-readable label for the UI
-    allowedNamespaces: []         # Empty = no extra name filter; mode-specific authorization still applies
+    allowedNamespaces: []         # Empty = no extra name filter; policy authorization still applies
+    gitOpsPath: ""                # Sub-path within gitops.pathPrefix for this cluster
     credential:
-      # Option A: kubeconfig file (Kubernetes-mode passthrough)
-      kubeconfigPath: "/home/user/.kube/config"
-      # Option B: inline credentials (remove kubeconfigPath when using this option)
       inline:
         apiServer: "https://my-cluster:6443"
         caCert: "<base64-encoded PEM>"
         token: ""  # Inject via CAPP_CLUSTERS_0_CREDENTIAL_INLINE_TOKEN
         insecure: false
+    authorization:
+      policyNamespace: capp-platform-system
+      protectedNamespaces: [kube-system, kube-public, kube-node-lease]
+      operatorUsers: [alice]
+      operatorGroups: []
 
 resources:
   namespaces:
     enabled: true
   capps:
     enabled: true
-    maxLogStreams: 100   # open log streams per instance; more get 503
   configmaps:
     enabled: true
   secrets:
@@ -166,7 +163,7 @@ resources:
 
 ### `passthrough` (default)
 
-Clients supply their existing `Authorization: Bearer <token>` header; login and refresh remain unsupported. In Kubernetes authorization mode, the token is forwarded to the Kubernetes API for resource access. In backend-policy mode, each requested target verifies it with TokenReview before policy checks. The backend identity authenticates both review and resource calls; the caller token appears only in the review body. A token may resolve to different usernames/groups at different targets, and review results are reused only within that HTTP request. In backend-policy mode, each target requires inline backend credentials, an HTTPS API endpoint, a valid base64 PEM `caCert`, and `insecure: false`; remove `kubeconfigPath`. See [verification and discovery errors](docs/backend-policy.md#provider-verification-and-discovery).
+Clients supply their existing `Authorization: Bearer <token>` header; login and refresh remain unsupported. Each requested target verifies it with TokenReview before policy checks. The backend identity authenticates both review and resource calls; the caller token appears only in the review body. A token may resolve to different usernames/groups at different targets, and review results are reused only within that HTTP request. Each target requires inline backend credentials, an HTTPS API endpoint, a valid base64 PEM `caCert`, and `insecure: false`; remove `kubeconfigPath`. See [verification and discovery errors](docs/backend-policy.md#provider-verification-and-discovery).
 
 ### `openshift`
 
@@ -176,13 +173,13 @@ Authenticates users via the OpenShift OAuth server of the cluster where the back
 
 **Programmatic flow:** Any valid OpenShift bearer token can be passed directly in the `Authorization: Bearer <token>` header. The backend validates it via the Kubernetes TokenReview API.
 
-The backend verifies the token with its in-cluster home TokenReview service, preserving the returned username and groups. Successful results are cached for `auth.openshift.tokenCacheTTLSeconds`; execution targets never review the caller token. Kubernetes authorization mode impersonates the verified user using each target's service account, which needs `impersonate` on `users` and `groups`. Backend-policy mode instead checks assignments and executes with each target's backend token, without impersonation. The workload service account needs home-cluster TokenReview permission in either mode. Confirm that the configured OAuth server and home reviewer represent the intended authority.
+The backend verifies the token with its in-cluster home TokenReview service, preserving the returned username and groups. Successful results are cached for `auth.openshift.tokenCacheTTLSeconds`; execution targets never review the caller token. The backend checks assignments and executes with each target's backend token, without impersonation. The workload service account needs home-cluster TokenReview permission. Confirm that the configured OAuth server and home reviewer represent the intended authority.
 
 Requires `auth.openshift.apiServer`, `auth.openshift.clientId`, `auth.openshift.clientSecret`, `auth.openshift.redirectUri`, and an inline token for every configured cluster.
 
 ### `ldap`
 
-Authenticates a username and password through directory search-and-bind. The search account finds exactly one user, then a separate TLS-protected connection verifies that user's password. Only after successful group resolution does the backend issue an EdDSA access JWT. Resource requests verify the token locally without contacting LDAP. Kubernetes authorization mode impersonates its canonical username and groups using each cluster's configured service-account token; backend-policy mode checks application assignments and uses the configured backend service-account token. The user's access token is never forwarded to Kubernetes.
+Authenticates a username and password through directory search-and-bind. The search account finds exactly one user, then a separate TLS-protected connection verifies that user's password. Only after successful group resolution does the backend issue an EdDSA access JWT. Resource requests verify the token locally without contacting LDAP. Backend policy checks application assignments and uses the configured backend service-account token. The user's access token is never forwarded to Kubernetes.
 
 **API and web integration:** Send credentials over HTTPS to `POST /api/v1/auth/login`. For example, this illustrative request uses placeholder credentials:
 
@@ -215,11 +212,11 @@ LDAP has no refresh sessions, OAuth browser routes, ADFS SSO, or MFA. `POST /api
 | Token issuance/internal failure | 500 / `INTERNAL_ERROR` | `internal server error` |
 | Kubernetes denies a resource operation | 403 | Existing authorization error response |
 
-**Directory and RBAC prerequisites:** Use an `ldaps://` endpoint; the default port is 636 when omitted. Certificates and hostnames are verified; StartTLS and plaintext connections are unsupported. `caCert` is a base64 PEM CA bundle; leaving it empty uses system roots. Configure valid search DNs and filters with exactly one `{username}` or `{userDN}` placeholder respectively. Both timeouts and token lifetimes must be positive. The returned username and group attributes must be unambiguous, preserve the case used in Kubernetes or application policy bindings, and contain neither surrounding whitespace nor reserved `system:` identities.
+**Directory and RBAC prerequisites:** Use an `ldaps://` endpoint; the default port is 636 when omitted. Certificates and hostnames are verified; StartTLS and plaintext connections are unsupported. `caCert` is a base64 PEM CA bundle; leaving it empty uses system roots. Configure valid search DNs and filters with exactly one `{username}` or `{userDN}` placeholder respectively. Both timeouts and token lifetimes must be positive. The returned username and group attributes must be unambiguous, preserve the case used in application policy bindings, and contain neither surrounding whitespace nor reserved `system:` identities.
 
 **Search bases and referrals:** User or group searches returning LDAP referrals are rejected with HTTP 503 (`directory service unavailable`). AD domain-root searches can return referrals, so choose `userBaseDN` and `groupBaseDN` OU/container bases that cover the required users and groups without returning referrals.
 
-The default group filter covers direct membership only. Nested and primary-group membership are not guaranteed; configure directory-supported filters for the required coverage. An empty group result is valid. In Kubernetes authorization mode, user-based or implicit `system:authenticated` grants still apply, and operators must create matching User/Group RoleBindings on each managed cluster. Every LDAP cluster needs `credential.inline.token`; kubeconfig-only credentials are not accepted. That token needs impersonation permissions only in Kubernetes authorization mode. In backend-policy mode, configure the consolidated backend role and binding as described in the [guide](docs/backend-policy.md). The chart's `capp-user` role includes Projects access used by namespace listing, but operators still choose which identities receive that role.
+The default group filter covers direct membership only. Nested and primary-group membership are not guaranteed; configure directory-supported filters for the required coverage. An empty group result is valid. Every LDAP cluster needs `credential.inline.token`; kubeconfig-only credentials are not accepted. Configure the consolidated backend role and binding as described in the [guide](docs/backend-policy.md).
 
 **Keys and rotation:** All replicas need consistent issuer, audience, signing/trust configuration, and synchronized clocks. Use PEM Ed25519 keys and key IDs containing only lowercase ASCII letters, digits, `-`, or `_`. The active public key is derived from the private key. `verificationKeys` maps additional key IDs to public PEM keys in mounted YAML; a conflicting active key is rejected at startup. Tokens identify the signing key with `kid` and include `iss`, `aud`, canonical `sub`, `groups` (including an empty array), `iat`, `exp`, and `token_use: access`. Verification uses only configured local keys and allows no clock-skew leeway.
 
@@ -231,45 +228,11 @@ AD account, password, and group changes affect newly issued tokens. Existing tok
 
 **Login-abuse and lockout ownership:** Directory operators own AD account-lockout policy and recovery. The optional backend limiter is per client IP and per instance, not per directory account or fleet-wide. Platform operators provide any distributed gateway controls; this backend adds no distributed limiter. Automation owners must stop on rejected credentials and rotate stale secrets rather than retry bad passwords. Passwords are transient; do not log login bodies, passwords, tokens, private keys, or raw directory diagnostics.
 
-### Adding Clusters (openshift and ldap modes)
+### Adding clusters
 
-The steps below apply to **Kubernetes authorization mode** with `openshift` or `ldap` authentication. For backend-policy, use [infrastructure onboarding](docs/backend-policy.md#infrastructure-onboarding-and-rotation).
+For every provider, follow [infrastructure onboarding](docs/backend-policy.md#infrastructure-onboarding-and-rotation) to provision protected policy storage, a target backend service account and its consolidated grants. Configure the target endpoint, CA, policy settings and target-issued token through `secret.clusterTokens[N]` or `CAPP_CLUSTERS_N_CREDENTIAL_INLINE_TOKEN`. Passthrough also needs TokenReview permission on each target; OpenShift reviews only at home, and LDAP requires no reviewer.
 
-1. **Create a ServiceAccount** on the target cluster with impersonation permissions:
-   ```yaml
-   apiVersion: rbac.authorization.k8s.io/v1
-   kind: ClusterRole
-   metadata:
-     name: capp-backend-impersonator
-   rules:
-     - apiGroups: [""]
-       resources: ["users", "groups"]
-       verbs: ["impersonate"]
-     - apiGroups: ["authentication.k8s.io"]
-       # OpenShift only: omit this rule for LDAP.
-       resources: ["tokenreviews"]
-       verbs: ["create"]
-   ---
-   apiVersion: rbac.authorization.k8s.io/v1
-   kind: ClusterRoleBinding
-   metadata:
-     name: capp-backend-impersonator
-   roleRef:
-     apiGroup: rbac.authorization.k8s.io
-     kind: ClusterRole
-     name: capp-backend-impersonator
-   subjects:
-     - kind: ServiceAccount
-       name: capp-backend
-       namespace: capp-platform-system
-   ```
-
-2. **Generate a long-lived token** for the ServiceAccount:
-   ```bash
-   kubectl create token capp-backend -n capp-platform-system --duration=8760h
-   ```
-
-3. **Add the cluster** to `config.clusters` and provide the token via the corresponding `secret.clusterTokens[N]` entry or `CAPP_CLUSTERS_N_CREDENTIAL_INLINE_TOKEN` environment variable.
+Before upgrading an existing installation, complete the [upgrade, cleanup and earlier-release recovery procedure](docs/backend-policy.md#manual-cutover-and-rollback). Existing assignments need no conversion; Kubernetes RoleBindings are never imported automatically.
 
 ## API Reference
 
@@ -299,11 +262,9 @@ The full OpenAPI 3.1 spec is embedded in the binary and served at runtime:
 | `GET` | `/api/v1/clusters/:cluster/namespaces/:namespace/capps/:name` | ✓ | Get a Capp |
 | `PUT` | `/api/v1/clusters/:cluster/namespaces/:namespace/capps/:name` | ✓ | Update a Capp |
 | `DELETE` | `/api/v1/clusters/:cluster/namespaces/:namespace/capps/:name` | ✓ | Delete a Capp |
+| `POST` | `/api/v1/clusters/:cluster/namespaces/:namespace/capps/:name/sync` | ✓ | Enable Git sync / re-sync |
+| `DELETE` | `/api/v1/clusters/:cluster/namespaces/:namespace/capps/:name/sync` | ✓ | Disable Git sync |
 | `POST` | `/api/v1/clusters/:cluster/namespaces/:namespace/capps/:name/migrate` | ✓ | Migrate Capp to another cluster/namespace; requires `targetHostname` on copy when source has a hostname |
-| `GET` | `/api/v1/clusters/:cluster/namespaces/:namespace/capps/:name/logs` | ✓ | Live logs of the Capp's pods as Server-Sent Events (`?pod=`, `?container=`, `?tailLines=`, or `?podSinceTime=<pod>=<time>` per pod plus `?sinceTime=` to resume); Kubernetes authorization mode only, denied in backend-policy mode |
-| `POST` | `/api/v1/clusters/:cluster/namespaces/:namespace/{capps,configmaps,secrets}/:name/drift/{revert,accept}` | ✓ | Resolve drift of one object; 501 unless `desiredState.enabled` |
-| `POST` | `/api/v1/clusters/:cluster/namespaces/:namespace/drift/{revert,accept}` | ✓ | Resolve drift of the namespace itself |
-| `POST` | `/api/v1/clusters/:cluster/namespaces/:namespace/drift/adopt` | ✓ | Record everything in the namespace that has no desired state |
 | `GET` | `/api/v1/clusters/:cluster/configmaps` | ✓ | List all ConfigMaps across namespaces |
 | `GET` | `/api/v1/clusters/:cluster/namespaces/:namespace/configmaps` | ✓ | List ConfigMaps in a namespace |
 | `POST` | `/api/v1/clusters/:cluster/namespaces/:namespace/configmaps` | ✓ | Create a ConfigMap |
@@ -333,7 +294,7 @@ The full OpenAPI 3.1 spec is embedded in the binary and served at runtime:
 | `POST` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/test` | ✓ | Call the function one time through one of its http triggers; 501 without `cfuncRouterURL` |
 | `GET` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/logs` | ✓ | Recent log lines of the pods that serve the function now |
 | `GET` | `/healthz` | — | Liveness probe |
-| `GET` | `/readyz` | — | Readiness probe (≥1 healthy cluster; backend-policy also requires its initial policy/namespace sync) |
+| `GET` | `/readyz` | — | Readiness probe (≥1 healthy cluster with initial policy/namespace sync) |
 | `GET` | `/metrics` | — | Prometheus metrics (if enabled) |
 
 ### Pulling images from a private registry
@@ -362,7 +323,7 @@ Notes:
 
 - **Full replace on update.** `PUT` replaces the list, like `env` and volumes. Omit the field or send `[]` to remove all pull secrets.
 - **Validation.** Names must be valid DNS-1123 subdomains and unique, otherwise the request fails with 400. The backend doesn't check that the Secret exists or has the right type; a missing Secret shows up later as an image pull error on the revision.
-- **Migration.** Migrate copies all managed Secrets in the namespace, including pull secrets created through the API.
+- **Migration and Git sync.** Migrate copies all managed Secrets in the namespace, including pull secrets created through the API. GitOps values files embed the Capp spec, so `imagePullSecrets` is synced too.
 
 ### cfunc (function as a service)
 
@@ -394,12 +355,6 @@ resources:
         image: "jvm-env:1.32.0"
         buildImage: "jvm-builder:1.32.0"
         keepArchive: true
-    fetcherResources:                   # Fission's fetcher container in every pool and builder pod (defaults shown)
-      requests: {cpu: "10m", memory: "16Mi"}
-      limits:   {cpu: "200m", memory: "128Mi"}
-    builderResources:                   # the builder container of a pool with a build image (defaults shown)
-      requests: {cpu: "100m", memory: "256Mi"}
-      limits:   {cpu: "1", memory: "1Gi"}
 ```
 
 The Helm chart ships no sizes and no flavors: set `config.resources.cfunc.sizes`, `flavors` and `defaultSize` yourself. A flavor image must speak the Fission v2 interface; the v1-only `perl-env` starts warm pods but cannot load a function. The server does not start with a flavor image that is not a valid reference, a flavor or size name that contains a dot, a negative quantity, or a build command without a build image.
@@ -421,10 +376,9 @@ curl -X POST "$BACKEND/api/v1/clusters/$CLUSTER/namespaces/$NS/cfunc/pools" \
 - **Nothing is stored about the flavor or size.** A read reports them by matching the pool's runtime image and resources against the configuration, so both are empty for an Environment created outside this API, and the flavor is empty once the configuration moves it to another image.
 - **Environments created outside this API.** A `PUT` keeps the fields this API does not expose, such as pod specs, and keeps an environment variable it cannot express (a `fieldRef`), which `GET` leaves out. A stored grace period of 0 becomes 360. An Environment with interface version 1 or 2 can be read and deleted but not updated (409): Fission ignores the pool size below version 3 and does not let the version change.
 - **`DELETE`** returns 409 while a Function in the same namespace uses the pool. The check is partial: a Function in another namespace can name the pool and is not seen, so deleting the pool breaks it.
-- **Every container gets limits, so pools work in a namespace with a quota.** A pool pod has two containers, the runtime (the size) and Fission's fetcher, and a pool with a build image also runs one builder pod in its namespace, with a builder and a fetcher container. Fission takes the fetcher's resources from its own chart, which sets no limits, and gives the builder none, so a namespace whose ResourceQuota sets `limits.cpu` or `limits.memory` (every namespace this API creates with a quota) refuses those pods and the ReplicaSet reports `FailedCreate`. The backend writes `fetcherResources` into `spec.runtime.podspec` and `spec.builder.podspec`, and `builderResources` into `spec.builder.container`; they override Fission's own fetcher settings for pools made here. Count them in the quota: a pool takes `poolSize` × (size + fetcher) limits, plus builder + fetcher when it has a build image. A pool made before this setting picks it up on its next `PUT`. Fission merges a pod spec by container name and returns the containers in random order, so when it writes the pool's Deployment again (after a `PUT`, or when a restarted executor takes the pool over) the order can change and the warm pods are replaced once; pods that already serve a function are not.
 - A cluster without the Fission CRDs answers 501 `NOT_SUPPORTED`.
 - **Known Fission limit with `tenancy.mode=dynamic` (measured on v1.27.0).** In a namespace that was onboarded while Fission runs, Fission does not reuse a function's pod: every request takes a new pod from the pool, and the pods stay until the idle time passes. A function that gets more requests in that time than its `concurrency` answers 429, and the pool is drained and refilled all the time. In a namespace Fission knew at start (for example `default`), twelve requests in a row used one pod. The cause is in Fission's executor, which checks a pod through a cache of the namespaces known at start. Until Fission fixes it, prefer `tenancy.mode=cluster`, or `static` with the namespaces listed, for clusters with real traffic, and leave `onboardNamespaces` off there. `cluster` mode was not tested here.
-- **`onboardNamespaces: true`** makes the first pool of a namespace set the label `fission.io/enabled=true` on that namespace, which is how a Fission that runs with `tenancy.mode=dynamic` starts to serve it. The caller's credential is tried first. When it is refused, the backend's own cluster credential is used, but only for a caller who may create pools in that namespace (a SelfSubjectAccessReview), so one of the two needs `patch` on namespaces. The label is never removed.
+- **`onboardNamespaces: true`** makes the first pool of a namespace set the label `fission.io/enabled=true` on that namespace, which is how a Fission that runs with `tenancy.mode=dynamic` starts to serve it. The authorized backend credential needs `patch` on namespaces. If it cannot label the namespace, a cluster administrator must set the label before pool creation. The label is never removed.
 
 #### Functions
 
@@ -557,10 +511,9 @@ The server exposes `POST /mcp` (Streamable HTTP transport) and `GET /healthz` (l
 |---|---|---|
 | `clusters` | `cluster_list`, `cluster_get` | Discover valid `cluster` values for every other tool |
 | `namespaces` | `namespace_list`, `namespace_create`, `namespace_update`, `namespace_add_users` | `namespace_update` is a full replace; use `namespace_add_users` to append without disturbing existing users |
-| `capps` | `capp_list`, `capp_get`, `capp_create`, `capp_update`, `capp_delete`, `capp_rollout`, `capp_rollout_strategy_remove` | `capp_update` is a full replace, not a patch — call `capp_get` first and send back the full desired state. The exception is `routeSpec.rolloutStrategy`, which only `capp_rollout_strategy_remove` removes, and that moves live traffic |
+| `capps` | `capp_list`, `capp_get`, `capp_create`, `capp_update`, `capp_delete`, `capp_sync`, `capp_sync_disable`, `capp_rollout`, `capp_rollout_strategy_remove` | `capp_update` is a full replace, not a patch — call `capp_get` first and send back the full desired state. The exception is `routeSpec.rolloutStrategy`, which only `capp_rollout_strategy_remove` removes, and that moves live traffic |
 | `configmaps` | `configmap_list`, `configmap_get`, `configmap_create`, `configmap_update`, `configmap_delete`, `configmap_bound` | Only ConfigMaps labeled `dana.io/capp-managed=true` are visible. `configmap_bound` lists the Capps that reference one (deletion is refused while any do) and which of them restart on update |
 | `secrets` | `secret_list`, `secret_get`, `secret_bound` | **Read-only.** Returns metadata only (name, type, labels, data key names) — secret values are never exposed. `secret_bound` lists the Capps that reference a Secret and which of them restart on update |
-| `drift` | `drift_revert`, `drift_accept`, `drift_adopt` | Resolve drift of a Capp, ConfigMap, Secret or namespace (`kind`) with the `generation` and `liveVersion` a get or list returned; `drift_adopt` records a namespace's objects that have no desired state. The update tools take `onDrift` (plus optional `liveVersion`/`generation`) for a drifted object. Values are never returned |
 
 ### Docker & Helm
 
@@ -598,15 +551,14 @@ internal/
 │   └── root/       # Root Cobra command, PersistentPreRunE, token refresh
 ├── cluster/        # ClusterManager — multi-cluster routing and health checks
 ├── config/         # Config structs, Viper loading, and validation
-├── desiredstate/   # Desired state records: projection, comparison, Secret encryption, MongoDB store
+├── gitops/         # GitOps client — clone, commit, push per-capp values files
 ├── mcpserver/      # capp-mcp: MCP tool sets (clusters, namespaces, capps, configmaps, secrets), auth middleware
 ├── middleware/      # Gin middleware: auth, cluster resolution, CORS, logging, metrics, rate limiting
 ├── resources/      # Resource handler registry
 │   ├── cluster/
 │   │   └── namespaces/  # Namespace list + create handler
-│   ├── tracking/        # Connects handlers to desired state: drift on reads, revert, accept, adopt
 │   └── namespaced/
-│       ├── capps/       # Capp CRUD and migrate handler
+│       ├── capps/       # Capp CRUD, sync, and migrate handler
 │       ├── configmaps/  # ConfigMap CRUD handler
 │       ├── secrets/     # Secret CRUD handler
 │       ├── cfunc/pools/ # cfunc pool CRUD handler (Fission Environments; flavors and sizes from config)
@@ -615,7 +567,8 @@ internal/
 pkg/k8s/            # Kubernetes scheme builder (registers CRD types)
 helm/
 ├── capp-backend/   # Helm chart for the server
-└── capp-mcp/       # Helm chart for the capp-mcp server
+├── capp-mcp/       # Helm chart for the capp-mcp server
+└── capp-template/  # Generic Helm chart for deploying a single Capp resource
 ```
 
 ## Kubernetes Deployment
@@ -633,7 +586,7 @@ CAPP_AUTH_LDAP_BINDPASSWORD='<search-account-password>'
 CAPP_AUTH_LDAP_SIGNINGPRIVATEKEY='<PEM-Ed25519-private-key>'
 ```
 
-For Helm, set `config.auth.mode=ldap` and configure directory settings and public verification keys under `config.auth.ldap`. Supply `secret.ldapBindPassword` and `secret.ldapSigningPrivateKey` at install time (use `--set-file secret.ldapSigningPrivateKey=/path/to/key.pem` for the PEM file). Both Deployment and Capp workloads inject these through Secret references; neither private value is rendered into the ConfigMap. Provide per-cluster tokens through `secret.clusterTokens`. The chart creates and binds the configured service account for OpenShift and LDAP; OAuth annotations and TokenReview permissions remain OpenShift-only. Use an HTTPS ingress or route for password login.
+For Helm, explicitly set `config.authorization.mode=backend-policy` with the per-target policy settings in the [configuration guide](docs/backend-policy.md#configuration-and-namespace-boundaries). For LDAP, set `config.auth.mode=ldap` and configure directory settings and public verification keys under `config.auth.ldap`. Supply `secret.ldapBindPassword` and `secret.ldapSigningPrivateKey` at install time (use `--set-file secret.ldapSigningPrivateKey=/path/to/key.pem` for the PEM file). Both Deployment and Capp workloads inject these through Secret references; neither private value is rendered into the ConfigMap. Provide per-cluster tokens through `secret.clusterTokens`. The chart selects the configured service account for all providers. OAuth annotations are OpenShift-only; TokenReview permissions belong on the OpenShift home workload account or each passthrough target backend account. Use an HTTPS ingress or route for password login.
 
 > **Note:** In `openshift` mode, the backend is fully stateless — no sessions are stored. Multiple replicas work without shared state. Token validation results are cached in-memory per pod.
 

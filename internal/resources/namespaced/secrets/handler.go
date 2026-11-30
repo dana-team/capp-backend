@@ -109,7 +109,13 @@ func (h *Handler) listAll(c *gin.Context) {
 	}
 
 	drifts, missing := h.tracker.InspectAll(c, desiredstate.KindSecret, tracking.Objects(secretList.Items))
-	missing = h.tracker.FindUnlisted(c, desiredstate.KindSecret, missing, namespaced.ClusterReader(c), newSecret, unmanaged)
+	if len(missing) > 0 {
+		unmanagedList := &corev1.SecretList{}
+		if !namespaced.ListAll(c, unmanagedList, unmanaged) {
+			return
+		}
+		missing = h.tracker.Unlisted(c, desiredstate.KindSecret, missing, tracking.Objects(unmanagedList.Items))
+	}
 	c.JSON(http.StatusOK, convertToResponseList(secretList.Items, drifts, missing))
 }
 

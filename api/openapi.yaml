@@ -19,15 +19,16 @@ info:
     Use `GET /api/v1/auth/mode` to discover which mode the server is running.
     All resource endpoints require the `Authorization: Bearer <token>` header.
     LDAP tokens are verified locally and are not forwarded to Kubernetes.
-    Authorization mode selects impersonation or backend policy checks. LDAP has
+    Backend policy authorizes resource access. LDAP has
     no refresh sessions, OAuth browser routes, ADFS SSO, or MFA. Web clients must
     retain tokens securely and return to login on expiry.
 
     ## Authorization
 
-    `authorization.mode` defaults to `kubernetes`, retaining caller RBAC and
-    impersonation behavior. `backend-policy` supports LDAP, OpenShift and
-    passthrough and checks
+    `authorization.mode: backend-policy` is required explicitly; omitted, null,
+    empty, `kubernetes` and unknown values fail startup. Helm requires explicit
+    `config.authorization.mode: backend-policy`. Legacy authorization is retired.
+    LDAP, OpenShift and passthrough authentication remain supported. The backend checks
     application User/Group viewer/editor assignments before using the target's
     backend credential, without user impersonation or user RoleBindings.
     Observation, administration and authorized resource operations share this credential.
@@ -59,7 +60,8 @@ info:
 
     In backend-policy mode, ordinary Capp/ConfigMap/Secret reads, names-only
     lists and revision reads require viewer or editor. Reads include Secret
-    payloads without field redaction. Mutations, and rollback require editor. Migration requires
+    payloads without field redaction. Mutations, rollback and Git sync/unsync
+    (including Git effects in update/delete) require editor. Migration requires
     editor at both endpoints, even for copy-only and same-cluster requests.
     Capp metrics APIs (`.../capps/{name}/metrics[/{metric}]`) are denied for every role.
     Disabled features remain disabled; no grant is implied for other operations.
@@ -120,8 +122,6 @@ tags:
     description: ConfigMap resource management
   - name: secrets
     description: Secret resource management
-  - name: drift
-    description: Differences between the cluster and the recorded desired state. Present only when desiredState.enabled is true; the routes answer 501 otherwise.
   - name: cfunc
     description: cfunc (function as a service, on Fission) — pools of warm pods that functions run in. Present only when resources.cfunc.enabled is true.
 
@@ -289,6 +289,10 @@ components:
           type: boolean
           description: True when the cluster exposes the OpenShift API groups.
           example: false
+        gitOpsPath:
+          type: string
+          description: Directory name used in the GitOps repository path for this cluster.
+          example: example
         allowedNamespaces:
           type: array
           items:
@@ -320,7 +324,7 @@ components:
           type: array
           items:
             type: string
-          description: Kubernetes-mode capp-user RoleBinding users, or backend-policy direct User/editor assignments (groups are not expanded). Omitted when membership is unavailable, including invalid policy.
+          description: Direct User/editor assignments (groups are not expanded). Omitted when membership is unavailable, including invalid policy.
           example: [alice, bob]
         bindings:
           type: array
@@ -336,15 +340,8 @@ components:
           description: Backend-policy operator reads of malformed owned policies, or operator list items with policy ownership, termination or namespace-UID conflicts; membership is omitted.
         canEdit:
           type: boolean
-          description: Kubernetes-mode administration permission, or configured operator authority in backend-policy mode; false for operator list items with policy ownership, termination or namespace-UID conflicts. Not ordinary resource access.
+          description: Configured operator authority; false for operator list items with policy ownership, termination or namespace-UID conflicts. Not ordinary resource access.
           example: false
-        warnings:
-          type: array
-          description: Side effects that failed although the request succeeded, such as recording the desired state.
-          items:
-            $ref: '#/components/schemas/Warning'
-        drift:
-          $ref: '#/components/schemas/Drift'
 
     QuotaInfo:
       type: object
@@ -394,12 +391,7 @@ components:
           example: 2
         canCreate:
           type: boolean
-          description: Kubernetes-mode namespace creation permission, or configured backend-policy operator authority (target allowlist/protection still applies).
-        missing:
-          type: array
-          description: Namespaces with a recorded desired state that no longer exist. Only callers who can create namespaces receive it.
-          items:
-            $ref: '#/components/schemas/DriftMissing'
+          description: Configured operator authority (target allowlist/protection still applies).
 
     NamespaceQuota:
       type: object
@@ -450,14 +442,13 @@ components:
         with a supplied revision conflicts. Omitted revisions apply to a fresh read
         with conditional writes, but do not detect edits since the client's last GET.
         Concurrent updates return 409 without silent retry. UID association may
-        change this revision. Inactive in Kubernetes authorization mode.
+        change this revision.
       example: "12345"
 
     CreateNamespaceRequest:
       type: object
       required: [name]
       description: |
-        Kubernetes mode retains quota/RoleBinding behavior and rejects bindings.
         Backend-policy requires an operator. Supply users OR bindings, never both
         (even empty); explicit null membership, duplicate input users/tuples and
         unknown fields are rejected. Bodies are limited to 512 KiB. Omitted
@@ -473,7 +464,7 @@ components:
           type: array
           items:
             type: string
-          description: Kubernetes-mode capp-user RoleBinding users, or backend-policy direct User/editor assignments.
+          description: Direct User/editor assignments.
           example: [alice, bob]
         bindings:
           type: array
@@ -488,8 +479,7 @@ components:
       type: object
       description: |
         Omit quota or membership to leave it unchanged. Quota decreases below
-        current usage are rejected. Kubernetes mode replaces the capp-user
-        RoleBinding via users and rejects bindings.
+        current usage are rejected.
         Backend-policy requires an operator. Users replaces only direct User/editor
         grants, preserving viewers and Group grants; bindings replaces the entire
         set and can repair malformed owned policy. PUT can initialize missing policy.
@@ -504,7 +494,7 @@ components:
           type: array
           items:
             type: string
-          description: Replacement users with the mode-specific scope described above.
+          description: Replacement direct User/editor assignments; other grants are preserved.
           example: [alice, bob]
         bindings:
           type: array
@@ -520,8 +510,7 @@ components:
     PatchNamespaceRequest:
       type: object
       description: |
-        Kubernetes mode adds users to the existing capp-user RoleBinding and rejects
-        bindings. Backend-policy requires an operator and an existing valid policy
+        Backend-policy requires an operator and an existing valid policy
         (404 if missing; 409 if invalid). Add users as direct editors OR binding tuples;
         preserve other grants and treat already-stored tuples as no-ops. Omitted
         membership is a no-op. PATCH cannot remove grants or change quota.
@@ -588,7 +577,7 @@ components:
           description: Number of warm pods kept ready. 0 keeps none, so the first call of a function waits for a pod. It must not exceed the backend's resources.cfunc.maxPoolSize (default 10); a higher value is rejected with 400.
         env:
           type: array
-          description: Environment variables set on every warm pod, so every function that runs in the pool sees them. Full replace on update; omit it or send [] to remove all. A valueFrom reference reads a Secret or ConfigMap of the pool's namespace; its existence is not checked. The backend configuration can set more variables for the flavor (for example the ones that point at the trusted CA bundle); they are not returned here, and a variable of the same name in this list replaces the configured one.
+          description: Environment variables set on every warm pod, so every function that runs in the pool sees them. Full replace on update; omit it or send [] to remove all. A valueFrom reference reads a Secret or ConfigMap of the pool's namespace; its existence is not checked.
           items:
             $ref: '#/components/schemas/EnvVar'
         advanced:
@@ -1058,13 +1047,6 @@ components:
           example:
             key1: value1
             key2: value2
-        warnings:
-          type: array
-          description: Side effects that failed although the request succeeded, such as recording the desired state.
-          items:
-            $ref: '#/components/schemas/Warning'
-        drift:
-          $ref: '#/components/schemas/Drift'
 
     ConfigMapList:
       type: object
@@ -1077,11 +1059,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ConfigMapResponse'
-        missing:
-          type: array
-          description: Objects with a recorded desired state that no longer exist. Not counted in total.
-          items:
-            $ref: '#/components/schemas/DriftMissing'
 
     ConfigMapNameListResponse:
       type: object
@@ -1166,13 +1143,6 @@ components:
           example:
             username: admin
             password: s3cr3t
-        warnings:
-          type: array
-          description: Side effects that failed although the request succeeded, such as recording the desired state.
-          items:
-            $ref: '#/components/schemas/Warning'
-        drift:
-          $ref: '#/components/schemas/Drift'
 
     SecretList:
       type: object
@@ -1185,11 +1155,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SecretResponse'
-        missing:
-          type: array
-          description: Objects with a recorded desired state that no longer exist. Not counted in total.
-          items:
-            $ref: '#/components/schemas/DriftMissing'
 
     SecretNameListResponse:
       type: object
@@ -1216,9 +1181,9 @@ components:
             type: string
           description: |
             Capps in the namespace that reference the resource: env, envFrom,
-            volumes and projected volumes, plus for Secrets imagePullSecrets
-            and logSpec.passwordSecret. Deleting the resource is refused while
-            this list is non-empty.
+            volumes and projected volumes, plus for Secrets imagePullSecrets,
+            logSpec.passwordSecret and Kafka source secretRef. Deleting the
+            resource is refused while this list is non-empty.
           example: [web, worker]
         toReload:
           type: array
@@ -1227,7 +1192,7 @@ components:
           description: |
             Subset of boundCapps restarted when the resource's data changes:
             Capps with reloadOnBoundResourceChange enabled that use it in their
-            pod template. Log references never trigger a restart.
+            pod template. Log and Kafka references never trigger a restart.
           example: [web]
         boundFunctions:
           type: array
@@ -1569,18 +1534,6 @@ components:
         containerName:
           type: string
           example: my-app
-        containerPort:
-          type: integer
-          format: int32
-          minimum: 1
-          maximum: 65535
-          description: |
-            Port the container listens on. Knative routes traffic to it and sets
-            the PORT environment variable. Defaults to 8080 when never set.
-            Omitting it on update keeps the current port; changing it keeps the
-            port's name (e.g. h2c). Ports Knative reserves (8008, 8012, 8013,
-            8022, 9090, 9091) return 400.
-          example: 3000
         size:
           allOf:
             - $ref: '#/components/schemas/CappSize'
@@ -1628,6 +1581,8 @@ components:
           items:
             type: string
           example: [ghcr-pull-secret]
+        eventSourcesSpec:
+          $ref: '#/components/schemas/EventSourcesSpec'
         reloadOnBoundResourceChange:
           type: boolean
           description: |
@@ -1644,7 +1599,7 @@ components:
           type: string
           description: |
             One of: "Ready", "VolumesReady", "ServingReady", "RouteReady",
-            "LoggingReady", "Available", "RolloutSucceeded".
+            "EventingReady", "LoggingReady".
           example: Ready
         status:
           type: string
@@ -1659,6 +1614,107 @@ components:
         message:
           type: string
           example: Capp is ready
+
+    PingSourceConfig:
+      type: object
+      required: [schedule]
+      properties:
+        schedule:
+          type: string
+          description: Cron expression defining when the PingSource fires.
+          example: "*/5 * * * *"
+        data:
+          type: string
+          description: JSON payload sent on each trigger. Must be valid JSON.
+          example: '{"msg":"hello"}'
+
+    KafkaSourceConfig:
+      type: object
+      required: [bootstrapServers, topics, secretRef]
+      properties:
+        bootstrapServers:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          example: ["broker1:9092", "broker2:9092"]
+        topics:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          example: ["topic-a"]
+        consumerGroup:
+          type: string
+          description: Kafka consumer group ID. Optional; operator assigns one when unset.
+          example: my-group
+        consumers:
+          type: integer
+          minimum: 1
+          description: Number of parallel consumers for this source.
+          example: 2
+        secretRef:
+          type: string
+          description: Name of the Secret in the Capp namespace with Kafka credentials.
+          example: kafka-creds
+
+    SourceConfig:
+      type: object
+      required: [name]
+      description: |
+        A single Knative Eventing source attached to the Capp.
+        Exactly one of pingSourceConfiguration or kafkaSourceConfiguration must be set.
+      properties:
+        name:
+          type: string
+          description: Unique logical name for this source within the Capp.
+          example: ping-src
+        uri:
+          type: string
+          description: Relative path appended to the Capp Knative Service address (e.g. "/events").
+          example: /events
+        pingSourceConfiguration:
+          $ref: '#/components/schemas/PingSourceConfig'
+        kafkaSourceConfiguration:
+          $ref: '#/components/schemas/KafkaSourceConfig'
+
+    EventSourcesSpec:
+      type: object
+      properties:
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceConfig'
+
+    EventSourceStatusResponse:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Name of the underlying event source resource.
+          example: ping-src
+        type:
+          type: string
+          description: Condition type from the underlying source resource.
+          example: Ready
+        status:
+          type: string
+          enum: ["True", "False", Unknown]
+          example: "True"
+        reason:
+          type: string
+          example: EventSourceReady
+        message:
+          type: string
+          example: PingSource is ready.
+
+    EventingStatusResponse:
+      type: object
+      properties:
+        eventSources:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventSourceStatusResponse'
 
     StateStatusResponse:
       type: object
@@ -1679,6 +1735,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ConditionResponse'
+        eventingStatus:
+          $ref: '#/components/schemas/EventingStatusResponse'
         stateStatus:
           $ref: '#/components/schemas/StateStatusResponse'
         rollout:
@@ -1724,11 +1782,6 @@ components:
         containerName:
           type: string
           example: my-app
-        containerPort:
-          type: integer
-          format: int32
-          description: Port the container listens on. Omitted when unset (Knative default 8080).
-          example: 3000
         size:
           $ref: '#/components/schemas/CappSize'
         resources:
@@ -1768,6 +1821,8 @@ components:
           items:
             type: string
           example: [ghcr-pull-secret]
+        eventSourcesSpec:
+          $ref: '#/components/schemas/EventSourcesSpec'
         reloadOnBoundResourceChange:
           type: boolean
           description: Whether the Capp restarts when a referenced Secret or ConfigMap is updated.
@@ -1784,8 +1839,6 @@ components:
               description: Side effects that failed while the cluster write itself succeeded. Absent on the happy path.
               items:
                 $ref: '#/components/schemas/Warning'
-            drift:
-              $ref: '#/components/schemas/Drift'
 
     CappRevisionResponse:
       description: |
@@ -1888,117 +1941,16 @@ components:
           type: integer
           example: 3
 
-    Drift:
-      type: object
-      description: |
-        Compares the live object with its recorded desired state. It is computed
-        when the object is read and omitted when desired state is disabled or the
-        object is being deleted.
-      required: [state]
-      properties:
-        state:
-          type: string
-          enum: [inSync, changed, missing, unmanaged, unavailable]
-          description: |
-            `changed`: both exist and differ. `missing`: a desired state is recorded
-            but the object is gone. `unmanaged`: the object has no recorded desired
-            state. `unavailable`: the desired state could not be read or compared.
-        generation:
-          type: integer
-          format: int64
-          description: Generation of the desired state that was compared.
-        liveVersion:
-          type: string
-          description: Opaque version of the live object that was compared.
-        fields:
-          type: array
-          description: The differences when state is `changed`.
-          items:
-            $ref: '#/components/schemas/DriftField'
-        updatedBy:
-          type: string
-          description: User who last wrote the desired state. Omitted when the username is not known.
-        updatedAt:
-          type: string
-          format: date-time
-
-    DriftField:
-      type: object
-      required: [path]
-      properties:
-        path:
-          type: string
-          description: JSON pointer into the compared state.
-          example: /spec/scaleSpec/maxReplicas
-        desired:
-          description: Value in the desired state. Omitted when unset, and always for Secrets.
-          example: 5
-        live:
-          description: Value in the cluster. Omitted when unset, and always for Secrets.
-          example: 10
-
-    DriftMissing:
-      type: object
-      description: |
-        A recorded object that the list does not show. Usually it is gone (drift state
-        `missing`). A ConfigMap or Secret that still exists but lost the
-        `dana.io/capp-managed` label has drift state `changed` and a `liveVersion`, so it
-        can be reverted (the label comes back) or accepted (the record is archived).
-      properties:
-        namespace:
-          type: string
-        name:
-          type: string
-        drift:
-          $ref: '#/components/schemas/Drift'
-
-    DriftActionRequest:
-      type: object
-      description: Identifies the drift the caller saw. A newer one answers 409.
-      required: [generation]
-      properties:
-        generation:
-          type: integer
-          format: int64
-        liveVersion:
-          type: string
-          description: Omit for a missing object.
-
-    DriftActionResponse:
-      type: object
-      properties:
-        drift:
-          $ref: '#/components/schemas/Drift'
-
-    DriftAdoptResponse:
-      type: object
-      properties:
-        adopted:
-          type: array
-          items:
-            type: object
-            properties:
-              kind:
-                type: string
-                example: Capp
-              name:
-                type: string
-                example: my-app
-        total:
-          type: integer
-          example: 3
-
     Warning:
       type: object
       description: A non-fatal problem attached to an otherwise successful response.
       properties:
         code:
           type: string
-          enum: [DESIRED_STATE_FAILED]
-          example: DESIRED_STATE_FAILED
+          example: GITOPS_FAILED
         message:
           type: string
-          example: the change was made but not backed up, because its desired state could not be recorded; it will show as drift
+          example: the Capp was changed in the cluster, but its Git backup was not updated; re-sync to refresh it
 
     CappList:
       type: object
@@ -2010,11 +1962,21 @@ components:
         total:
           type: integer
           example: 3
-        missing:
-          type: array
-          description: Objects with a recorded desired state that no longer exist. Not counted in total.
-          items:
-            $ref: '#/components/schemas/DriftMissing'
+
+    SyncResponse:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Whether Git sync is enabled for the Capp after the call.
+        commitSha:
+          type: string
+          description: Git commit SHA. Empty when nothing was deleted.
+          example: "a1b2c3d4e5f6"
+        path:
+          type: string
+          description: Relative path of the values file in the GitOps repository.
+          example: "namespaces/default/my-app/values.yaml"
 
     MigrateRequest:
       type: object
@@ -2043,39 +2005,6 @@ components:
             Must not be set when the source has no hostname.
           example: new-app.example.com
 
-    CappLogLine:
-      type: object
-      description: One line of a container's log (data of a `log` event).
-      required: [pod, container, line]
-      properties:
-        pod:
-          type: string
-        container:
-          type: string
-        timestamp:
-          type: string
-          format: date-time
-          description: When the kubelet recorded the line; absent when the line came without one.
-        line:
-          type: string
-          description: The line without its line ending, cut at 64 KiB.
-    CappLogPodEvent:
-      type: object
-      description: Data of a `pod-started` or `pod-ended` event.
-      required: [pod]
-      properties:
-        pod:
-          type: string
-        reason:
-          type: string
-          description: Why the pod is no longer followed (`pod-ended` only), e.g. `container stopped`, `pod deleted`.
-    CappLogNotice:
-      type: object
-      description: Data of a `notice`, `error` or `end` event.
-      required: [message]
-      properties:
-        message:
-          type: string
     MigrateResponse:
       type: object
       properties:
@@ -2115,11 +2044,6 @@ components:
             type: string
           description: Names of ConfigMaps copied to the target namespace.
           example: ["app-config"]
-        warnings:
-          type: array
-          description: Desired states that could not be recorded.
-          items:
-            $ref: '#/components/schemas/Warning'
 
   parameters:
     clusterParam:
@@ -2159,63 +2083,7 @@ components:
       description: CappRevision number (spec.revisionNumber).
       example: 3
 
-
-    onDriftParam:
-      name: onDrift
-      in: query
-      schema:
-        type: string
-        enum: [accept, revert]
-      description: |
-        What to do when the live object differs from its desired state. `accept`
-        starts from the live object and `revert` from the desired state; fields in
-        the request always win. Without it the request answers 409 with
-        `details.drift`. Ignored when there is no drift. When the desired state
-        cannot be read, the request starts from the live object and its response
-        carries a warning, except that `revert` answers 503.
-
-    driftLiveVersionParam:
-      name: liveVersion
-      in: query
-      schema:
-        type: string
-      description: |
-        The `drift.liveVersion` the `onDrift` decision is about, from the 409 or
-        the read that showed the drift. If the live object changed since, the
-        request answers 409 with the current drift instead of keeping or
-        discarding changes nobody saw. Optional: without it, `onDrift` applies to
-        whatever drift there is.
-
-    driftGenerationParam:
-      name: generation
-      in: query
-      schema:
-        type: integer
-        format: int64
-        minimum: 0
-      description: |
-        The `drift.generation` the `onDrift` decision is about. If the desired
-        state changed since, the request answers 409 with the current drift.
-        Optional, like `liveVersion`.
-
   responses:
-    DriftDetected:
-      description: |
-        The live object differs from its desired state, or no longer is what the
-        caller saw (`DRIFT_DETECTED`). `details.drift` holds the current drift.
-        Also returned for other conflicts (`CONFLICT`).
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-
-    DriftDisabled:
-      description: Desired state is not enabled on this backend.
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-
     Unauthorized:
       description: Missing, invalid, expired or explicitly rejected credentials; backend-policy OpenShift/passthrough also reject empty/anonymous identities with UNAUTHORIZED and "request is not authenticated". Unavailable reviewers return 503 instead. In LDAP mode, invalid bearer tokens report "request is not authenticated" and expired tokens report "token has expired", both with code UNAUTHORIZED.
       content:
@@ -2286,6 +2154,12 @@ components:
               code: INTERNAL_ERROR
               message: directory service unavailable
               status: 503
+    GitopsFailed:
+      description: Writing to the GitOps repository failed (`GITOPS_FAILED`). Only the sync endpoints return this, because there the Git write is the requested operation. Handlers whose primary job is a cluster write report a failed backup as a `warnings` entry on a 2xx response instead.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
 
 security:
   - bearerAuth: []
@@ -2560,8 +2434,7 @@ paths:
       tags: [clusters]
       summary: List all configured clusters
       description: |
-        Kubernetes mode returns configured clusters. Backend-policy returns
-        operator-visible clusters or clusters with eligible viewer/editor namespaces.
+        Returns operator-visible clusters or clusters with eligible viewer/editor namespaces.
         Targets with missing or initially unsynchronized nonoperator stores are
         omitted. The response is 200 with an empty items array if no clusters are
         visible. Operator visibility does not require store synchronization.
@@ -2616,13 +2489,9 @@ paths:
       tags: [namespaces]
       summary: List namespaces in a cluster
       description: |
-        Returns Kubernetes namespaces (or OpenShift Projects) the authenticated
-        user has access to. Only namespaces labeled `dana.io/capp-ns=true` are
-        returned. In Kubernetes authorization mode, vanilla Kubernetes uses
-        SelfSubjectAccessReview; OpenShift uses Projects access control.
-        Backend-policy uses eligible viewer/editor assignments or operator
-        administrative discovery, without permission reviews. Both paths filter
-        by allowedNamespaces and protected exclusions, with totals after filtering.
+        Returns managed namespaces labeled `dana.io/capp-ns=true` using eligible
+        viewer/editor assignments or operator administrative discovery, without
+        permission reviews. Results are filtered by allowedNamespaces and protected exclusions, with totals after filtering.
         Operators need no resource grants or ready policy observations. A policy
         ownership, termination or namespace-UID conflict in an included namespace
         returns that item with policyState=invalid and canEdit=false, omitting
@@ -2654,9 +2523,9 @@ paths:
       tags: [ namespaces ]
       summary: Create a namespace in a cluster
       description: |
-        Creates a new Kubernetes namespace (or OpenShift Project) in the specified
+        Creates a new Kubernetes namespace in the specified
         cluster. The namespace is automatically labeled `dana.io/capp-ns=true` so
-        it can be discovered subject to active-mode authorization.
+        it can be discovered subject to application authorization.
         Backend-policy requires a configured operator and an allowed, nonprotected
         body name. Writes namespace, optional quota, then initial policy. Successful
         persistence does not imply observation by every replica or execution RBAC.
@@ -2702,7 +2571,6 @@ paths:
       description: |
         Returns a single namespace with its resource quota, users, and whether
         the authenticated user can edit the namespace (admin-level permission).
-        Kubernetes mode requires namespace-scoped access (ability to create Capps).
         Backend-policy accepts an eligible viewer/editor or configured operator;
         operators need no resource grant or ready policy cache. Malformed owned
         policy is returned to operators with policyState=invalid and its revision,
@@ -2736,7 +2604,6 @@ paths:
       tags: [namespaces]
       summary: Update namespace quota and membership
       description: |
-        Kubernetes mode replaces supplied quota and capp-user RoleBinding users.
         Backend-policy requires a configured operator; users replaces direct editors
         only, bindings replaces all assignments and can repair malformed owned policy.
         Omitted fields remain unchanged. Missing policy can be initialized through PUT.
@@ -2746,9 +2613,6 @@ paths:
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
-        - $ref: '#/components/parameters/onDriftParam'
-        - $ref: '#/components/parameters/driftLiveVersionParam'
-        - $ref: '#/components/parameters/driftGenerationParam'
       requestBody:
         required: true
         content:
@@ -2786,10 +2650,6 @@ paths:
       tags: [namespaces]
       summary: Add namespace members
       description: |
-        Kubernetes mode appends users to the existing capp-user RoleBinding;
-        existing users are deduplicated. Any user who can create Capps in the
-        namespace can call it in Kubernetes mode.
-
         Backend-policy requires a configured operator, not a viewer/editor grant.
         Adds users as direct editors OR explicit bindings to an existing valid policy;
         existing tuples are no-ops, but duplicate input tuples are invalid. Omitted
@@ -2799,9 +2659,6 @@ paths:
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
-        - $ref: '#/components/parameters/onDriftParam'
-        - $ref: '#/components/parameters/driftLiveVersionParam'
-        - $ref: '#/components/parameters/driftGenerationParam'
       requestBody:
         required: true
         content:
@@ -2852,17 +2709,6 @@ paths:
       responses:
         "503":
           $ref: '#/components/responses/NamespaceAdministrationUnavailable'
-        "200":
-          description: Namespace deleted, but its desired state was not removed. The next list shows it as missing.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  warnings:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Warning'
         "204":
           description: Namespace deleted.
         "401":
@@ -2948,13 +2794,6 @@ paths:
         and image pull secret of the flavor from its configuration, and the
         resources of the size. It always creates interface version 3 with a
         termination grace period of 360 seconds.
-        When the backend is configured with a trusted CA bundle
-        (resources.cfunc.trustedCA.configMap), that ConfigMap is mounted
-        read-only at /etc/cfunc/trusted-ca in the runtime container and, for a
-        pool with a build image, the builder container. The ConfigMap must
-        already exist, with data, in the namespace: the backend never creates
-        it and answers 409 where it is missing or empty, because the pool's
-        pods could not start.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
@@ -3041,10 +2880,6 @@ paths:
         An Environment with interface version 1 or 2, which can only come from
         outside this API, cannot be updated and answers 409: Fission ignores
         the pool size below version 3 and does not let the version change.
-        With a trusted CA bundle configured, an update also answers 409 when
-        the namespace lacks the ConfigMap or it is empty (see create); a pool
-        created before the bundle was configured gets the mount on its next
-        update.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
@@ -3422,8 +3257,7 @@ paths:
         newest pod first, at most 20 pods. A pod whose log cannot be
         read at that moment is listed with no lines. Fission takes an idle pod away from
         the function and the log goes with the pod, so this shows recent runs
-        only. The log is read with the caller's own cluster credential. Denied
-        in backend-policy authorization mode.
+        only. This operation is denied under the sole backend-policy authorization mode.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
@@ -3623,9 +3457,6 @@ paths:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
         - $ref: '#/components/parameters/objectNameParam'
-        - $ref: '#/components/parameters/onDriftParam'
-        - $ref: '#/components/parameters/driftLiveVersionParam'
-        - $ref: '#/components/parameters/driftGenerationParam'
       requestBody:
         required: true
         content:
@@ -3659,9 +3490,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-
 
     delete:
       tags: [configmaps]
@@ -3673,17 +3501,6 @@ paths:
       responses:
         "503":
           $ref: '#/components/responses/PolicyUnavailable'
-        "200":
-          description: ConfigMap deleted, but its desired state was not removed. The next list shows it as missing.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  warnings:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Warning'
         "204":
           description: ConfigMap deleted.
         "401":
@@ -3898,9 +3715,6 @@ paths:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
         - $ref: '#/components/parameters/objectNameParam'
-        - $ref: '#/components/parameters/onDriftParam'
-        - $ref: '#/components/parameters/driftLiveVersionParam'
-        - $ref: '#/components/parameters/driftGenerationParam'
       requestBody:
         required: true
         content:
@@ -3934,9 +3748,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-
 
     delete:
       tags: [secrets]
@@ -3950,17 +3761,6 @@ paths:
       responses:
         "503":
           $ref: '#/components/responses/PolicyUnavailable'
-        "200":
-          description: Secret deleted, but its desired state was not removed. The next list shows it as missing.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  warnings:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Warning'
         "204":
           description: Secret deleted.
         "401":
@@ -4121,13 +3921,12 @@ paths:
       description: |
         Replaces the Capp spec. The backend fetches the current `resourceVersion`
         before applying the update to satisfy Kubernetes optimistic concurrency control.
+
+        If Git sync is enabled, the new values are committed to the GitOps repository after the update.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
         - $ref: '#/components/parameters/objectNameParam'
-        - $ref: '#/components/parameters/onDriftParam'
-        - $ref: '#/components/parameters/driftLiveVersionParam'
-        - $ref: '#/components/parameters/driftGenerationParam'
       requestBody:
         required: true
         content:
@@ -4155,16 +3954,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         "404":
           $ref: '#/components/responses/NotFound'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-
 
     delete:
       tags: [capps]
       summary: Delete a Capp
       description: |
-        The Capp is removed from the cluster first. If removing its recorded desired state then
-        fails, the delete still succeeds, answering `200` with a `warnings` entry instead of `204`.
+        If Git sync is enabled, the Capp's values file is also deleted from the GitOps repository.
+
+        The Capp is removed from the cluster first. If the backup cleanup then fails the
+        delete still succeeds, answering `200` with a `warnings` entry instead of `204`.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
@@ -4173,9 +3971,9 @@ paths:
         "503":
           $ref: '#/components/responses/PolicyUnavailable'
         "204":
-          description: Capp deleted.
+          description: Capp deleted, and its backup cleaned up if Git sync was enabled.
         "200":
-          description: Capp deleted, but its recorded desired state was not removed. It is reported as missing.
+          description: Capp deleted, but its Git backup was not cleaned up. The values file is stale.
           content:
             application/json:
               schema:
@@ -4191,6 +3989,91 @@ paths:
           $ref: '#/components/responses/Forbidden'
         "404":
           $ref: '#/components/responses/NotFound'
+
+  /api/v1/clusters/{cluster}/namespaces/{namespace}/capps/{name}/sync:
+    post:
+      tags: [capps]
+      summary: Enable Git sync for a Capp
+      description: |
+        Pushes the Capp's values file to the GitOps repository and adds the
+        `rcs.dana.io/backup-to-git=true` label. Safe to call again to re-sync.
+
+        Returns `501 Not Implemented` when `gitops.enabled` is false.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+      responses:
+        "200":
+          description: Git sync enabled and values pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResponse'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "501":
+          description: GitOps integration is not enabled on this backend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          $ref: '#/components/responses/InternalError'
+        "502":
+          $ref: '#/components/responses/GitopsFailed'
+        "503":
+          description: Cluster is unhealthy, or backend-policy observations required by this operation are unavailable (INTERNAL_ERROR with details.reason POLICY_UNAVAILABLE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      tags: [capps]
+      summary: Disable Git sync for a Capp
+      description: |
+        Deletes the Capp's values file from the GitOps repository and removes the
+        `rcs.dana.io/backup-to-git` label. No-op if Git sync is already disabled.
+
+        Returns `501 Not Implemented` when `gitops.enabled` is false.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+      responses:
+        "200":
+          description: Git sync disabled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResponse'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "501":
+          description: GitOps integration is not enabled on this backend.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          $ref: '#/components/responses/InternalError'
+        "502":
+          $ref: '#/components/responses/GitopsFailed'
+        "503":
+          description: Cluster is unhealthy, or backend-policy observations required by this operation are unavailable (INTERNAL_ERROR with details.reason POLICY_UNAVAILABLE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /api/v1/clusters/{cluster}/namespaces/{namespace}/capps/{name}/revisions:
     get:
@@ -4267,8 +4150,12 @@ paths:
       summary: Roll a Capp back to a revision
       description: |
         Replaces the live Capp's spec, labels and annotations with those
-        recorded in the revision. The operator records the result as a new
-        revision.
+        recorded in the revision. The `rcs.dana.io/backup-to-git` label keeps
+        its current value. The operator records the result as a new revision.
+
+        When the Capp is Git-synced, the new values are pushed to the GitOps
+        repository; a push failure is reported in `warnings` and does not undo
+        the rollback.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
@@ -4382,13 +4269,14 @@ paths:
         has not been superseded, the operator promotes it to 100%. Otherwise
         the operator pins traffic to the stable revision until a newer revision
         is Ready. A Capp with no strategy is returned unchanged.
+
+        When the Capp is Git-synced, the new values are pushed to the GitOps
+        repository; a push failure is reported in `warnings` and does not undo
+        the removal.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
         - $ref: '#/components/parameters/objectNameParam'
-        - $ref: '#/components/parameters/onDriftParam'
-        - $ref: '#/components/parameters/driftLiveVersionParam'
-        - $ref: '#/components/parameters/driftGenerationParam'
       responses:
         "200":
           description: Strategy removed.
@@ -4421,199 +4309,40 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
-  /api/v1/clusters/{cluster}/namespaces/{namespace}/capps/{name}/logs:
-    get:
-      tags: [capps]
-      summary: Stream the logs of a Capp's pods
-      description: |
-        Backend-policy mode denies this operation with 403 POLICY_DENIED,
-        because pods and logs are read with the caller's own cluster
-        credential. The behavior below applies to Kubernetes mode.
-
-        Answers a Server-Sent Events stream (`text/event-stream`) that
-        follows the log of every pod of the Capp (label
-        `rcs.dana.io/parent-capp`). Pods that start while the stream is
-        open join it; a restarted container is followed again. At most 20
-        pods are followed at once; a pod over that cap is announced with a
-        `notice` event and joins when another one ends.
-
-        A pod log that fails to open or breaks off is tried again after 1,
-        2, 4, 8 and 16 seconds (a `notice` names the cause each time; a log
-        that broke off also gets a `pod-ended` with reason `log stream
-        failed`). It goes on after the last line sent, so no line comes
-        twice. After five failures in a row a `notice` says the stream gives
-        up on that container until it restarts.
-
-        To resume after a reconnect without repeating or missing lines,
-        pass, for each pod, the `timestamp` of the last `log` event received
-        from it as `podSinceTime=<pod>=<timestamp>`, and the oldest of those
-        as `sinceTime` for pods that started during the gap. One time for
-        all pods is not enough: the lines of different pods do not arrive
-        in time order. A restarted container is read from its start.
-
-        Each event's `data` is one JSON object, named by the event:
-
-        - `log`: a `CappLogLine`.
-        - `pod-started` / `pod-ended`: a `CappLogPodEvent`.
-        - `notice`: a `CappLogNotice`; the stream goes on.
-        - `error`: a `CappLogNotice`; the stream ends after it.
-        - `end`: a `CappLogNotice`, sent after 30 minutes; the stream ends
-          and the client connects again to go on.
-
-        A `: keepalive` comment is sent every 15 seconds. Browsers'
-        `EventSource` cannot send an `Authorization` header, so read the
-        stream with `fetch` and `response.body.getReader()`, and stop it by
-        aborting the request. Errors found before the stream starts (bad
-        query, missing Capp, a caller who may not watch pods) are ordinary
-        JSON error responses.
-      parameters:
-        - $ref: '#/components/parameters/clusterParam'
-        - $ref: '#/components/parameters/namespaceParam'
-        - $ref: '#/components/parameters/objectNameParam'
-        - name: pod
-          in: query
-          description: Follow this pod only.
-          schema:
-            type: string
-        - name: container
-          in: query
-          description: Container to follow. Default the Capp's container (`user-container` when the Capp leaves it unnamed); the default never picks `queue-proxy`, but `?container=queue-proxy` is accepted.
-          schema:
-            type: string
-        - name: tailLines
-          in: query
-          description: Lines of history sent per pod before following.
-          schema:
-            type: integer
-            minimum: 0
-            maximum: 1000
-            default: 100
-        - name: sinceTime
-          in: query
-          description: |
-            Send only the lines after this RFC 3339 time, from every pod not
-            named in `podSinceTime`, instead of `tailLines` of history (set
-            one, not both).
-          schema:
-            type: string
-            format: date-time
-        - name: podSinceTime
-          in: query
-          description: |
-            `<pod>=<RFC 3339 time>`, repeated once per pod (at most 100):
-            send only that pod's lines after the time. Pass the `timestamp`
-            of the last `log` event received from each pod to resume a
-            stream. Cannot be combined with `tailLines`.
-          style: form
-          explode: true
-          schema:
-            type: array
-            maxItems: 100
-            items:
-              type: string
-              example: web-00001-deployment-7d9f-abcde=2026-11-18T10:00:00.123456789Z
-      responses:
-        "200":
-          description: The log stream.
-          content:
-            text/event-stream:
-              schema:
-                type: string
-              example: |
-                event: pod-started
-                data: {"pod":"web-00001-deployment-7d9f-abcde"}
-
-                event: log
-                data: {"pod":"web-00001-deployment-7d9f-abcde","container":"web","timestamp":"2026-11-18T10:00:00.123456789Z","line":"listening on :8080"}
-
-        "400":
-          description: Invalid pod, container, tailLines, sinceTime or podSinceTime, a pod named twice in podSinceTime, or tailLines together with sinceTime or podSinceTime.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "401":
-          $ref: '#/components/responses/Unauthorized'
-        "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          description: Capp not found.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "503":
-          description: The cluster is currently unhealthy, or the backend serves as many log streams as `resources.capps.maxLogStreams` allows (LOG_STREAMS_BUSY); retry later.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
   /api/v1/clusters/{cluster}/namespaces/{namespace}/capps/{name}/metrics:
     get:
       tags: [capps]
       summary: List the metrics available for a Capp
       description: |
-        Backend-policy mode denies this operation with 403 POLICY_DENIED,
-        without resource or Prometheus calls. The behavior below applies to Kubernetes mode.
-
-        Returns the metrics configured under `resources.observability.metrics`.
-        The caller must be able to read the Capp. Returns 501 when
-        observability is disabled.
+        This operation is unavailable under the sole backend-policy authorization
+        mode. Authenticated requests are denied with 403 POLICY_DENIED before
+        resource or Prometheus calls, including for editors and operators.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
         - $ref: '#/components/parameters/objectNameParam'
       responses:
-        "200":
-          description: Configured metrics.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MetricListResponse'
         "401":
           $ref: '#/components/responses/Unauthorized'
         "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          description: Capp not found.
+          description: Operation is denied by policy (details.reason POLICY_DENIED), including for editors and operators.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        "501":
-          description: Observability is not enabled.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+        "500":
+          $ref: '#/components/responses/InternalError'
         "503":
-          description: Cluster is currently unhealthy.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IdentityVerificationUnavailable'
 
   /api/v1/clusters/{cluster}/namespaces/{namespace}/capps/{name}/metrics/{metric}:
     get:
       tags: [capps]
       summary: Query one metric for a Capp
       description: |
-        Backend-policy mode denies this operation with 403 POLICY_DENIED,
-        without resource or Prometheus calls. The behavior below applies to Kubernetes mode.
-
-        Runs the configured PromQL for `metric`, scoped to this Capp's
-        namespace and name (and cluster, when the metric has a cluster label).
-        Callers never send PromQL.
-
-        A metric may group several lines (for example p50 and p95); each is
-        a separate query, run in parallel, returned in `series` in the order of
-        `legends`. If any line fails, the request fails with 502.
-
-        Without `start`, `end` and `step` this is an instant query at the
-        current time, the same instant for every line, and `resultType` is
-        usually `vector`. With all three it is a range query and `resultType`
-        is `matrix`. A range may hold at most 11000 points per series.
+        This operation is unavailable under the sole backend-policy authorization
+        mode. Authenticated requests are denied with 403 POLICY_DENIED before
+        resource or Prometheus calls, including for editors and operators.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
@@ -4643,48 +4372,18 @@ paths:
             type: string
           example: "1m"
       responses:
-        "200":
-          description: Query result.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MetricQueryResponse'
-        "400":
-          description: Invalid or incomplete range parameters.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         "401":
           $ref: '#/components/responses/Unauthorized'
         "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          description: Capp or metric not found.
+          description: Operation is denied by policy (details.reason POLICY_DENIED), including for editors and operators.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         "500":
           $ref: '#/components/responses/InternalError'
-        "501":
-          description: Observability is not enabled.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "502":
-          description: The Prometheus query failed (code `PROMETHEUS_QUERY_FAILED`).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         "503":
-          description: Cluster is currently unhealthy.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IdentityVerificationUnavailable'
 
   /api/v1/clusters/{cluster}/namespaces/{namespace}/capps/{name}/migrate:
     post:
@@ -4744,13 +4443,13 @@ paths:
         "401":
           $ref: '#/components/responses/Unauthorized'
         "403":
-          description: Endpoint allowlist/policy denial, Kubernetes-mode caller RBAC denial, or execution/webhook refusal. Backend-policy returns the same details.reason POLICY_DENIED for unknown destinations, rejected destination tokens, unavailable destination reviewers, insufficient roles, excluded namespaces, missing or unsynchronized destination observations, and pending destination UID association.
+          description: Endpoint allowlist/policy denial or execution/webhook refusal. Backend-policy returns the same details.reason POLICY_DENIED for unknown destinations, rejected destination tokens, unavailable destination reviewers, insufficient roles, excluded namespaces, missing or unsynchronized destination observations, and pending destination UID association.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         "404":
-          description: Source Capp not found. Kubernetes-mode destination validation also returns this for an unknown target cluster or missing target namespace; backend-policy destination authorization conceals these conditions with 403 POLICY_DENIED.
+          description: Source Capp not found. Destination authorization conceals unknown target clusters or missing target namespaces with 403 POLICY_DENIED.
           content:
             application/json:
               schema:
@@ -4789,9 +4488,8 @@ paths:
       tags: []
       summary: Readiness probe
       description: |
-        Kubernetes mode requires at least one healthy cluster. Backend-policy also
-        requires that cluster's namespace and policy observations to have initially
-        synchronized. Empty policies and individual pending UID associations do not
+        Requires at least one healthy cluster whose namespace and policy observations
+        have initially synchronized. Empty policies and individual pending UID associations do not
         prevent readiness. Later watch degradation retains readiness and cached state;
         this does not guarantee reviewer trust/permissions, execution permissions,
         all-target readiness or completed adoption.
@@ -4803,7 +4501,7 @@ paths:
             application/json:
               example: {"status": "ready"}
         "503":
-          description: No healthy target (with initial observation synchronization in backend-policy mode) is available.
+          description: No healthy target with initial namespace and policy observation synchronization is available.
           content:
             application/json:
               example: {"status": "not ready", "reason": "no healthy clusters available"}
@@ -4868,405 +4566,3 @@ paths:
           content:
             application/yaml:
               example: "openapi: 3.1.0\ninfo:...\n"
-
-  /api/v1/clusters/{cluster}/namespaces/{namespace}/capps/{name}/drift/revert:
-    post:
-      tags: [drift]
-      summary: Make the cluster match a Capp's desired state
-      description: |
-        Updates the live Capp, or recreates a missing one, with the caller's credential.
-      parameters:
-        - $ref: '#/components/parameters/clusterParam'
-        - $ref: '#/components/parameters/namespaceParam'
-        - $ref: '#/components/parameters/objectNameParam'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DriftActionRequest'
-      responses:
-        "200":
-          description: Done. `drift` is what is left, and is omitted when there is nothing to compare.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DriftActionResponse'
-        "400":
-          description: Invalid request body.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "401":
-          $ref: '#/components/responses/Unauthorized'
-        "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          $ref: '#/components/responses/NotFound'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-        "501":
-          $ref: '#/components/responses/DriftDisabled'
-        "503":
-          description: |
-            The desired state store, the cluster or the authorization policy is unavailable.
-            When this happens after some objects were recorded, `details.adopted` lists them
-            (they stay recorded) and a repeated request adopts the rest; the same applies to
-            a 500 or other error that stops adopt partway.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
-  /api/v1/clusters/{cluster}/namespaces/{namespace}/capps/{name}/drift/accept:
-    post:
-      tags: [drift]
-      summary: Make a Capp's desired state match the cluster
-      description: |
-        Records the live Capp as the desired state. Only the store changes, so every caller who can read the Capp may do it. Accepting that it is missing archives the recorded state instead of deleting it.
-      parameters:
-        - $ref: '#/components/parameters/clusterParam'
-        - $ref: '#/components/parameters/namespaceParam'
-        - $ref: '#/components/parameters/objectNameParam'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DriftActionRequest'
-      responses:
-        "200":
-          description: Done. `drift` is what is left, and is omitted when there is nothing to compare.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DriftActionResponse'
-        "400":
-          description: Invalid request body.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "401":
-          $ref: '#/components/responses/Unauthorized'
-        "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          $ref: '#/components/responses/NotFound'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-        "501":
-          $ref: '#/components/responses/DriftDisabled'
-        "503":
-          description: The desired state store, the cluster or the authorization policy is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
-  /api/v1/clusters/{cluster}/namespaces/{namespace}/configmaps/{name}/drift/revert:
-    post:
-      tags: [drift]
-      summary: Make the cluster match a ConfigMap's desired state
-      description: |
-        Updates the live ConfigMap, or recreates a missing one, with the caller's credential. Capps bound to it that opted in are restarted.
-      parameters:
-        - $ref: '#/components/parameters/clusterParam'
-        - $ref: '#/components/parameters/namespaceParam'
-        - $ref: '#/components/parameters/objectNameParam'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DriftActionRequest'
-      responses:
-        "200":
-          description: Done. `drift` is what is left, and is omitted when there is nothing to compare.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DriftActionResponse'
-        "400":
-          description: Invalid request body.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "401":
-          $ref: '#/components/responses/Unauthorized'
-        "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          $ref: '#/components/responses/NotFound'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-        "501":
-          $ref: '#/components/responses/DriftDisabled'
-        "503":
-          description: The desired state store, the cluster or the authorization policy is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
-  /api/v1/clusters/{cluster}/namespaces/{namespace}/configmaps/{name}/drift/accept:
-    post:
-      tags: [drift]
-      summary: Make a ConfigMap's desired state match the cluster
-      description: |
-        Records the live ConfigMap as the desired state. Only the store changes, so every caller who can read the ConfigMap may do it. Accepting that it is missing archives the recorded state instead of deleting it.
-      parameters:
-        - $ref: '#/components/parameters/clusterParam'
-        - $ref: '#/components/parameters/namespaceParam'
-        - $ref: '#/components/parameters/objectNameParam'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DriftActionRequest'
-      responses:
-        "200":
-          description: Done. `drift` is what is left, and is omitted when there is nothing to compare.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DriftActionResponse'
-        "400":
-          description: Invalid request body.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "401":
-          $ref: '#/components/responses/Unauthorized'
-        "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          $ref: '#/components/responses/NotFound'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-        "501":
-          $ref: '#/components/responses/DriftDisabled'
-        "503":
-          description: The desired state store, the cluster or the authorization policy is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
-  /api/v1/clusters/{cluster}/namespaces/{namespace}/secrets/{name}/drift/revert:
-    post:
-      tags: [drift]
-      summary: Make the cluster match a Secret's desired state
-      description: |
-        Updates the live Secret, or recreates a missing one, with the caller's credential. Capps bound to it that opted in are restarted.
-      parameters:
-        - $ref: '#/components/parameters/clusterParam'
-        - $ref: '#/components/parameters/namespaceParam'
-        - $ref: '#/components/parameters/objectNameParam'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DriftActionRequest'
-      responses:
-        "200":
-          description: Done. `drift` is what is left, and is omitted when there is nothing to compare.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DriftActionResponse'
-        "400":
-          description: Invalid request body.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "401":
-          $ref: '#/components/responses/Unauthorized'
-        "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          $ref: '#/components/responses/NotFound'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-        "501":
-          $ref: '#/components/responses/DriftDisabled'
-        "503":
-          description: The desired state store, the cluster or the authorization policy is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
-  /api/v1/clusters/{cluster}/namespaces/{namespace}/secrets/{name}/drift/accept:
-    post:
-      tags: [drift]
-      summary: Make a Secret's desired state match the cluster
-      description: |
-        Records the live Secret as the desired state. Only the store changes, so every caller who can read the Secret may do it. Accepting that it is missing archives the recorded state instead of deleting it.
-      parameters:
-        - $ref: '#/components/parameters/clusterParam'
-        - $ref: '#/components/parameters/namespaceParam'
-        - $ref: '#/components/parameters/objectNameParam'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DriftActionRequest'
-      responses:
-        "200":
-          description: Done. `drift` is what is left, and is omitted when there is nothing to compare.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DriftActionResponse'
-        "400":
-          description: Invalid request body.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "401":
-          $ref: '#/components/responses/Unauthorized'
-        "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          $ref: '#/components/responses/NotFound'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-        "501":
-          $ref: '#/components/responses/DriftDisabled'
-        "503":
-          description: The desired state store, the cluster or the authorization policy is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
-  /api/v1/clusters/{cluster}/namespaces/{namespace}/drift/revert:
-    post:
-      tags: [drift]
-      summary: Make the cluster match a namespace's desired state
-      description: |
-        Restores quota and membership, or recreates a missing namespace. Needs the permission that PUT needs.
-      parameters:
-        - $ref: '#/components/parameters/clusterParam'
-        - $ref: '#/components/parameters/namespaceParam'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DriftActionRequest'
-      responses:
-        "200":
-          description: Done. `drift` is what is left, and is omitted when there is nothing to compare.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DriftActionResponse'
-        "400":
-          description: Invalid request body.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "401":
-          $ref: '#/components/responses/Unauthorized'
-        "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          $ref: '#/components/responses/NotFound'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-        "501":
-          $ref: '#/components/responses/DriftDisabled'
-        "503":
-          description: The desired state store, the cluster or the authorization policy is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
-  /api/v1/clusters/{cluster}/namespaces/{namespace}/drift/accept:
-    post:
-      tags: [drift]
-      summary: Make a namespace's desired state match the cluster
-      description: |
-        Records the live quota and membership as the desired state. Every caller who can read the namespace may do it.
-      parameters:
-        - $ref: '#/components/parameters/clusterParam'
-        - $ref: '#/components/parameters/namespaceParam'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DriftActionRequest'
-      responses:
-        "200":
-          description: Done. `drift` is what is left, and is omitted when there is nothing to compare.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DriftActionResponse'
-        "400":
-          description: Invalid request body.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        "401":
-          $ref: '#/components/responses/Unauthorized'
-        "403":
-          $ref: '#/components/responses/Forbidden'
-        "404":
-          $ref: '#/components/responses/NotFound'
-        "409":
-          $ref: '#/components/responses/DriftDetected'
-        "501":
-          $ref: '#/components/responses/DriftDisabled'
-        "503":
-          description: The desired state store, the cluster or the authorization policy is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-
-  /api/v1/clusters/{cluster}/namespaces/{namespace}/drift/adopt:
-    post:
-      tags: [drift]
-      summary: Record everything that has no desired state yet
-      description: |
-        Records the live Capps, managed ConfigMaps and managed Secrets of the namespace
-        that have no desired state. An existing desired state is never changed. Kinds
-        the caller may not list are skipped. Run it once per namespace when enabling
-        desired state on an existing installation.
-      parameters:
-        - $ref: '#/components/parameters/clusterParam'
-        - $ref: '#/components/parameters/namespaceParam'
-      responses:
-        "200":
-          description: What was recorded.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DriftAdoptResponse'
-        "401":
-          $ref: '#/components/responses/Unauthorized'
-        "403":
-          $ref: '#/components/responses/Forbidden'
-        "501":
-          $ref: '#/components/responses/DriftDisabled'
-        "503":
-          description: The desired state store, the cluster or the authorization policy is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'

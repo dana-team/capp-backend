@@ -70,7 +70,7 @@ func TestNewPolicyRouteCoverage(t *testing.T) {
 
 func policyRegistry(t testing.TB, optional bool) *resources.Registry {
 	r := resources.NewRegistry(map[string]bool{"configmaps": optional, "secrets": optional, "cfuncpools": optional, "cfuncfunctions": optional})
-	r.Register(newCappsHandler(t, nil, config.ObservabilityConfig{}))
+	r.Register(newCappsHandler(t, nil))
 	r.Register(revisions.New(config.CappSizes{}))
 	r.Register(configmaps.New())
 	r.Register(secrets.New())
@@ -87,10 +87,10 @@ func policyRegistry(t testing.TB, optional bool) *resources.Registry {
 }
 
 // newCappsHandler builds a capps handler for policy tests, failing the test
-// when the observability config cannot produce a Prometheus client.
-func newCappsHandler(t testing.TB, mgr cluster.ClusterManager, observability config.ObservabilityConfig) *capps.Handler {
+// when its fixed test configuration cannot produce a Prometheus client.
+func newCappsHandler(t testing.TB, mgr cluster.ClusterManager) *capps.Handler {
 	t.Helper()
-	h, err := capps.New(mgr, config.CappSizes{}, observability)
+	h, err := capps.New(mgr, config.CappSizes{}, config.ObservabilityConfig{})
 	require.NoError(t, err)
 	return h
 }

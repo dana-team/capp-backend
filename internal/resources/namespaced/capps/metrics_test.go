@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/dana-team/capp-backend/internal/apierrors"
+	"github.com/dana-team/capp-backend/internal/cluster"
 	"github.com/dana-team/capp-backend/internal/config"
-	"github.com/dana-team/capp-backend/internal/middleware"
 	"github.com/dana-team/capp-backend/internal/testutil"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	metricsBase      = "/clusters/prod/namespaces/team-a/capps/web/metrics"
+	metricsBase      = "/api/v1/clusters/prod/namespaces/team-a/capps/web/metrics"
 	vectorResponse   = `{"status":"success","data":{"resultType":"vector","result":[{"metric":{"capp":"web"},"value":[1700000000,"0.5"]}]}}`
 	matrixResponse   = `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"capp":"web"},"values":[[1700000000,"1"],[1700000060,"2"]]}]}}`
 	cpuQueryTemplate = `sum(rate(container_cpu_usage_seconds_total{$selector}[5m]))`
@@ -117,19 +117,21 @@ func observabilityConfig(queryURL string) config.ObservabilityConfig {
 	}
 }
 
-// metricsEngine mounts the handler under /clusters/:cluster like the real
-// router, so the cluster name reaches the query.
 func metricsEngine(t *testing.T, obs config.ObservabilityConfig, k8sClient client.Client) *gin.Engine {
 	t.Helper()
-	_, e := gin.CreateTestContext(httptest.NewRecorder())
-	e.Use(func(c *gin.Context) {
-		c.Set(string(middleware.K8sClientKey), k8sClient)
-		c.Next()
-	})
 	h, err := New(nil, makeSizes(), obs)
 	require.NoError(t, err)
-	h.RegisterRoutes(e.Group("/clusters/:cluster"))
-	return e
+	return testutil.EngineWithMetadata(t, k8sClient, cluster.ClusterMeta{Name: "prod"}, h)
+}
+
+type middlewareRegistrar struct {
+	handler    testutil.RouteRegistrar
+	middleware gin.HandlerFunc
+}
+
+func (r middlewareRegistrar) RegisterRoutes(group *gin.RouterGroup) {
+	group.Use(r.middleware)
+	r.handler.RegisterRoutes(group)
 }
 
 func getMetrics(e *gin.Engine, path string) *httptest.ResponseRecorder {
@@ -531,17 +533,20 @@ func TestQueryMetric_UnreachableErrorDropsURL(t *testing.T) {
 	fp.Close()
 
 	var logged []error
-	_, e := gin.CreateTestContext(httptest.NewRecorder())
-	e.Use(func(c *gin.Context) {
-		c.Set(string(middleware.K8sClientKey), testutil.FakeClient(t, makeCapp("web", "team-a")))
+	observer := func(c *gin.Context) {
 		c.Next()
 		for _, ginErr := range c.Errors {
 			logged = append(logged, ginErr.Err)
 		}
-	})
+	}
 	h, err := New(nil, makeSizes(), observabilityConfig(queryURL))
 	require.NoError(t, err)
-	h.RegisterRoutes(e.Group("/clusters/:cluster"))
+	e := testutil.EngineWithMetadata(
+		t,
+		testutil.FakeClient(t, makeCapp("web", "team-a")),
+		cluster.ClusterMeta{Name: "prod"},
+		middlewareRegistrar{handler: h, middleware: observer},
+	)
 
 	w := getMetrics(e, metricsBase+"/cpu")
 

@@ -5,9 +5,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/dana-team/capp-backend/internal/auth"
-	"github.com/dana-team/capp-backend/internal/cluster"
-	"github.com/dana-team/capp-backend/internal/desiredstate"
 	"github.com/dana-team/capp-backend/internal/desiredstate/desiredstatetest"
 	"github.com/dana-team/capp-backend/internal/resources/consts"
 	"github.com/dana-team/capp-backend/internal/resources/tracking/trackingtest"
@@ -35,11 +32,11 @@ type trackedEngine struct {
 	store *desiredstatetest.MemoryStore
 }
 
-func newTrackedEngine(t *testing.T, mgr cluster.ClusterManager, objects ...client.Object) *trackedEngine {
+func newTrackedEngine(t *testing.T, objects ...client.Object) *trackedEngine {
 	t.Helper()
 	tracker, store := trackingtest.New(t)
 	k8sClient := testutil.FakeClient(t, objects...)
-	handler := mustHandler(t, mgr, makeSizes()).WithTracker(tracker)
+	handler := mustHandler(t, makeSizes()).WithTracker(tracker)
 	return &trackedEngine{trackingtest.Engine(t, k8sClient, handler), t, k8sClient, store}
 }
 
@@ -70,7 +67,7 @@ func liveContainer(c *cappv1alpha1.Capp) *corev1.Container {
 func TestTrackedCappUpdateAsksAboutDrift(t *testing.T) {
 	// args is not part of the API, so an update can only keep or drop it.
 	drifted := func(t *testing.T) *trackedEngine {
-		e := newTrackedEngine(t, nil)
+		e := newTrackedEngine(t)
 		e.create()
 		e.edit(func(c *cappv1alpha1.Capp) {
 			c.Spec.ScaleSpec.MaxReplicas = ptr.To[int32](10)
@@ -99,7 +96,7 @@ func TestTrackedCappUpdateAsksAboutDrift(t *testing.T) {
 }
 
 func TestTrackedCappListReportsDrift(t *testing.T) {
-	e := newTrackedEngine(t, nil, makeCapp("legacy", "team-a"), makeCapp("elsewhere", "team-b"))
+	e := newTrackedEngine(t, makeCapp("legacy", "team-a"), makeCapp("elsewhere", "team-b"))
 	e.create()
 	e.edit(func(c *cappv1alpha1.Capp) { liveContainer(c).Image = "web:9" })
 
@@ -120,7 +117,7 @@ func TestTrackedCappListReportsDrift(t *testing.T) {
 }
 
 func TestTrackedCappRestartIsNotDrift(t *testing.T) {
-	e := newTrackedEngine(t, nil)
+	e := newTrackedEngine(t)
 	e.create()
 	e.edit(func(c *cappv1alpha1.Capp) {
 		c.Annotations = map[string]string{
@@ -136,13 +133,13 @@ func TestTrackedCappTerminating(t *testing.T) {
 	now := metav1.Now()
 	capp := makeCapp("app", "team-a")
 	capp.DeletionTimestamp, capp.Finalizers = &now, []string{"dana.io/cleanup"}
-	e := newTrackedEngine(t, nil, capp)
+	e := newTrackedEngine(t, capp)
 	assert.Nil(t, trackingtest.Drift(t, e.Get(trackedItem)))
 	require.Equal(t, http.StatusConflict, e.PostJSON(trackedItem+"/drift/accept", drift.ActionRequest{}).Code)
 }
 
 func TestTrackedCappStrategyRemoval(t *testing.T) {
-	e := newTrackedEngine(t, nil)
+	e := newTrackedEngine(t)
 	e.create()
 	e.edit(func(c *cappv1alpha1.Capp) {
 		c.Spec.RouteSpec.RolloutStrategy = &cappv1alpha1.RolloutStrategy{Stages: []cappv1alpha1.RolloutStage{{Percent: 100}}}
@@ -159,7 +156,7 @@ func TestTrackedCappStrategyRemoval(t *testing.T) {
 // too, although the live Capp has no strategy left to remove.
 func TestTrackedCappStrategyRemovedOutside(t *testing.T) {
 	withStrategy := func(t *testing.T) *trackedEngine {
-		e := newTrackedEngine(t, nil)
+		e := newTrackedEngine(t)
 		e.create()
 		e.edit(func(c *cappv1alpha1.Capp) {
 			c.Spec.RouteSpec.RolloutStrategy = &cappv1alpha1.RolloutStrategy{Stages: []cappv1alpha1.RolloutStage{{Percent: 100}}}
@@ -185,39 +182,4 @@ func TestTrackedCappStrategyRemovedOutside(t *testing.T) {
 		assert.Equal(t, wantMax, *live.Spec.ScaleSpec.MaxReplicas, onDrift)
 		assert.Equal(t, drift.StateInSync, trackingtest.Drift(t, e.Get(trackedItem)).State, onDrift)
 	}
-}
-
-func TestTrackedCappMigration(t *testing.T) {
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "team-a", Labels: map[string]string{consts.ManagedLabelKey: consts.ManagedLabelValue}},
-		Data:       map[string][]byte{"password": []byte("hunter2")},
-	}
-	configMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
-		Name: "settings", Namespace: "team-a", Labels: map[string]string{consts.ManagedLabelKey: consts.ManagedLabelValue},
-	}}
-	target := testutil.FakeClient(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-b"}})
-	cc := &cluster.ClusterClient{Meta: cluster.ClusterMeta{Name: "c2"}}
-	cc.SetHealthy(true)
-	mgr := &testutil.MockClusterManager{
-		GetFn:                func(string) (*cluster.ClusterClient, error) { return cc, nil },
-		IsNamespaceAllowedFn: func(*cluster.ClusterClient, string) bool { return true },
-		ClientForFn:          func(*cluster.ClusterClient, auth.ClusterCredential) (client.Client, error) { return target, nil },
-	}
-	e := newTrackedEngine(t, mgr, secret, configMap)
-	e.create()
-
-	w := e.PostJSON(trackedItem+"/migrate", MigrateRequest{TargetCluster: "c2", TargetNamespace: "team-b", DeleteSource: true})
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.NotContains(t, w.Body.String(), "warnings")
-
-	for _, ref := range []desiredstate.Ref{
-		{Cluster: "c2", Kind: desiredstate.KindCapp, Namespace: "team-b", Name: "app"},
-		{Cluster: "c2", Kind: desiredstate.KindSecret, Namespace: "team-b", Name: "db"},
-		{Cluster: "c2", Kind: desiredstate.KindConfigMap, Namespace: "team-b", Name: "settings"},
-	} {
-		_, err := e.store.Get(t.Context(), ref)
-		require.NoError(t, err, ref.ID())
-	}
-	_, err := e.store.Get(t.Context(), desiredstate.Ref{Cluster: "c1", Kind: desiredstate.KindCapp, Namespace: "team-a", Name: "app"})
-	require.ErrorIs(t, err, desiredstate.ErrNotFound)
 }

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/dana-team/capp-backend/internal/cluster"
-	"github.com/dana-team/capp-backend/internal/middleware"
 	"github.com/dana-team/capp-backend/internal/testutil"
 	cappv1alpha1 "github.com/dana-team/container-app-operator/api/v1alpha1"
 	"github.com/gin-gonic/gin"
@@ -30,7 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const logsPath = "/namespaces/ns1/capps/web/logs"
+const logsPath = "/api/v1/clusters/test/namespaces/ns1/capps/web/logs"
 
 type followCall struct {
 	ctx       context.Context
@@ -156,22 +155,13 @@ func appCapp() *cappv1alpha1.Capp {
 
 func logEngine(t *testing.T, streamer cluster.PodStream, objects ...client.Object) *gin.Engine {
 	t.Helper()
-	return logEngineWith(t, mustHandler(t, nil, makeSizes()), streamer, objects...)
+	return logEngineWith(t, mustHandler(t, makeSizes()), streamer, objects...)
 }
 
 func logEngineWith(t *testing.T, h *Handler, streamer cluster.PodStream, objects ...client.Object) *gin.Engine {
 	t.Helper()
 	k8sClient := testutil.FakeClient(t, objects...)
-	_, engine := gin.CreateTestContext(httptest.NewRecorder())
-	engine.Use(func(c *gin.Context) {
-		c.Set(string(middleware.K8sClientKey), k8sClient)
-		if streamer != nil {
-			c.Set(string(middleware.PodStreamKey), streamer)
-		}
-		c.Next()
-	})
-	h.RegisterRoutes(engine.Group(""))
-	return engine
+	return testutil.EngineWithPodStream(t, k8sClient, streamer, h)
 }
 
 type sseEvent struct {
@@ -655,7 +645,7 @@ func TestLogsRetryAfterARestartResumes(t *testing.T) {
 
 func TestLogsCapsTheOpenStreams(t *testing.T) {
 	streamer := newFakeStreamer()
-	engine := logEngineWith(t, mustHandler(t, nil, makeSizes()).WithMaxLogStreams(1), streamer, appCapp())
+	engine := logEngineWith(t, mustHandler(t, makeSizes()).WithMaxLogStreams(1), streamer, appCapp())
 	first := openStream(t, engine, "")
 	streamer.nextWatch(t)
 

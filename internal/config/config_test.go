@@ -42,8 +42,20 @@ func loadTempConfig(t *testing.T, yaml string) *Config {
 }
 
 func validInlineCredential() CredentialConfig {
+	const ca = `-----BEGIN CERTIFICATE-----
+MIIBizCCATGgAwIBAgIUEx/IKWZRI/cp7pRYSmy7b07Jw7YwCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPYXBpLmV4YW1wbGUuY29tMCAXDTI2MTExNjE0MzI1M1oYDzIx
+MjYxMDIzMTQzMjUzWjAaMRgwFgYDVQQDDA9hcGkuZXhhbXBsZS5jb20wWTATBgcq
+hkjOPQIBBggqhkjOPQMBBwNCAAQ04McdLS6fm51NwTv6SPFg12mGZrHm4YT4zzud
+mPfhMK3Gj5zGMhz+6Vj4WVBdVaKUQyc64R8I8TTUMQxQZet/o1MwUTAdBgNVHQ4E
+FgQUiq/ALbSTHcq8eaZoBuQXt4G+38MwHwYDVR0jBBgwFoAUiq/ALbSTHcq8eaZo
+BuQXt4G+38MwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiEA1lTL
+hENUda843Ptq9PbGDlhoJ6Dqrwctkr5w2rBY4gYCICfZNmu+V98XyiNcvIrBfL/O
+Ahu9veNFD+cNMlSnxtu/
+-----END CERTIFICATE-----
+`
 	return CredentialConfig{
-		Inline: &InlineCredential{APIServer: "https://api.example.com"},
+		Inline: &InlineCredential{APIServer: "https://api.example.com", Token: "backend-token", CACert: base64.StdEncoding.EncodeToString([]byte(ca))},
 	}
 }
 
@@ -55,9 +67,13 @@ func passthroughConfig(clusters ...ClusterConfig) *Config {
 	if len(clusters) == 0 {
 		clusters = []ClusterConfig{validClusterConfig("prod")}
 	}
+	for i := range clusters {
+		clusters[i].Authorization.PolicyNamespace = "capp-policy"
+	}
 	return &Config{
-		Auth:     AuthConfig{Mode: "passthrough"},
-		Clusters: clusters,
+		Auth:          AuthConfig{Mode: "passthrough"},
+		Authorization: AuthorizationConfig{Mode: AuthorizationModeBackendPolicy, RestrictedBindingNamePrefixes: []string{}},
+		Clusters:      clusters,
 	}
 }
 
@@ -1086,7 +1102,7 @@ func TestLoadAuthorization(t *testing.T) {
 		{name: "unrestricted", prefixes: "restrictedBindingNamePrefixes: []"},
 		{name: "custom", prefixes: "restrictedBindingNamePrefixes: [custom:]"},
 		{name: "empty prefix", prefixes: "restrictedBindingNamePrefixes: ['']", wantError: true},
-		{name: "inactive", mode: "kubernetes", wantNil: true},
+		{name: "retired mode", mode: "kubernetes", wantNil: true, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mode := tc.mode
@@ -1129,10 +1145,6 @@ func TestValidateAuthorization(t *testing.T) {
 			if errs := validateAuthorization(cfg); len(errs) == 0 {
 				t.Fatal("expected invalid authorization settings to fail")
 			}
-			cfg.Authorization.Mode = AuthorizationModeKubernetes
-			if errs := validateAuthorization(cfg); len(errs) != 0 {
-				t.Fatalf("inactive settings: %v", errs)
-			}
 		})
 	}
 }
@@ -1156,7 +1168,7 @@ func TestValidateBackendPolicyProviders(t *testing.T) {
 	defer upstream.Close()
 	ca := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: cert.CertificateBlockType, Bytes: upstream.Certificate().Raw}))
 	for _, provider := range []string{AuthModeLDAP, AuthModeOpenShift, AuthModePassthrough} {
-		for _, mode := range []string{"", AuthorizationModeKubernetes, AuthorizationModeBackendPolicy} {
+		for _, mode := range []string{AuthorizationModeBackendPolicy} {
 			t.Run(provider+"/"+mode, func(t *testing.T) {
 				cfg := passthroughConfig()
 				cfg.Auth = AuthConfig{Mode: provider, OpenShift: validOpenShiftConfig(), LDAP: validLDAPConfig(t)}
@@ -1168,9 +1180,8 @@ func TestValidateBackendPolicyProviders(t *testing.T) {
 				}
 				cfg.Clusters[0].Credential.Inline.Token = ""
 				err := Validate(cfg)
-				wantError := mode == AuthorizationModeBackendPolicy || provider != AuthModePassthrough
-				if (err != nil) != wantError || (err != nil && !strings.Contains(err.Error(), "credential.inline.token")) {
-					t.Fatalf("Validate(missing token, %s, %s) = %v, want token error %t", provider, mode, err, wantError)
+				if err == nil || !strings.Contains(err.Error(), "credential.inline.token") {
+					t.Fatalf("Validate(missing token, %s, %s) = %v, want token error", provider, mode, err)
 				}
 			})
 		}
@@ -1207,12 +1218,6 @@ func TestValidatePassthroughReviewerTrust(t *testing.T) {
 			err := Validate(cfg)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private-secret") {
 				t.Fatalf("Validate(%s) = %v, want sanitized %s error", tc.name, err, tc.want)
-			}
-			if cfg.Clusters[0].Credential.Inline != nil {
-				cfg.Authorization.Mode = AuthorizationModeKubernetes
-				if err := Validate(cfg); err != nil {
-					t.Fatalf("Validate(legacy %s) = %v, want unchanged acceptance", tc.name, err)
-				}
 			}
 		})
 	}

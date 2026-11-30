@@ -232,7 +232,7 @@ func migrationRouter(t *testing.T, targets map[string]requestpolicy.Target, sour
 	require.NoError(t, err)
 	r := gin.New()
 	r.Use(requestpolicy.New(policyIdentity("editor"), config.AuthModePassthrough, mgr, rules, targets, logger))
-	newCappsHandler(t, mgr, config.ObservabilityConfig{}).RegisterRoutes(r.Group("/api/v1/clusters/:cluster"))
+	newCappsHandler(t, mgr).RegisterRoutes(r.Group("/api/v1/clusters/:cluster"))
 	return r
 }
 
@@ -413,7 +413,7 @@ func TestMigrate(t *testing.T) {
 						require.Eventually(t, func() bool { return sourceStore.Lookup("team-b").Ready() }, 5*time.Second, time.Millisecond)
 					}
 					r := p.router(t, map[string]requestpolicy.Target{"c1": {Store: sourceStore, OperatorUsers: []string{"editor"}}, "c2": {Store: destinationStore, OperatorUsers: []string{destinationUser}}})
-					newCappsHandler(t, p.manager, config.ObservabilityConfig{}).RegisterRoutes(r.Group("/api/v1/clusters/:cluster"))
+					newCappsHandler(t, p.manager).RegisterRoutes(r.Group("/api/v1/clusters/:cluster"))
 					body, err := json.Marshal(capps.MigrateRequest{TargetCluster: targetCluster, TargetNamespace: targetNamespace, DeleteSource: scenario == "move"})
 					require.NoError(t, err)
 					if scenario == "malformed body" {

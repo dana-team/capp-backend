@@ -74,7 +74,14 @@ func newAuthorization(cfg *config.Config, mgr cluster.ClusterManager) (_ *author
 			return nil, err
 		}
 		a.administration[target.Name] = administration
-		a.targets[target.Name] = policy.Target{Store: store, ExecutionClient: system.Resources, OperatorUsers: target.Authorization.OperatorUsers, OperatorGroups: target.Authorization.OperatorGroups}
+		a.targets[target.Name] = policy.Target{
+			Store:           store,
+			ExecutionClient: system.Resources,
+			PodLogs:         cluster.PodLogsForSystem(system.Kubernetes),
+			PodStream:       cluster.PodStreamForSystem(system.Kubernetes),
+			OperatorUsers:   target.Authorization.OperatorUsers,
+			OperatorGroups:  target.Authorization.OperatorGroups,
+		}
 		a.workers = append(a.workers, store.Run, reconciler.Run)
 	}
 	return a, nil

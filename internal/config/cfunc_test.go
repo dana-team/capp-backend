@@ -60,11 +60,18 @@ func TestLoad_CfuncDefaults(t *testing.T) {
 
 func TestLoad_CfuncFromFile(t *testing.T) {
 	cfg := loadTempConfig(t, `
+authorization:
+  mode: backend-policy
+  restrictedBindingNamePrefixes: []
 clusters:
   - name: dev
+    authorization:
+      policyNamespace: capp-policy
     credential:
       inline:
         apiServer: "https://dev.example.com:6443"
+        token: backend-token
+        insecure: true
 resources:
   cfunc:
     enabled: true
@@ -89,6 +96,7 @@ resources:
         keepArchive: true
 `)
 	env := cfg.Resources.Cfunc
+	cfg.Clusters[0].Credential = validInlineCredential()
 	require.NoError(t, Validate(cfg))
 
 	assert.Equal(t, "regcred", env.ImagePullSecret)
