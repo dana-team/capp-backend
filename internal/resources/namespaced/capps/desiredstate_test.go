@@ -205,6 +205,16 @@ func TestTrackedCappMigration(t *testing.T) {
 	}
 	e := newTrackedEngine(t, mgr, secret, configMap)
 	e.create()
+	// Migration carries only what the Capp is bound to.
+	e.edit(func(c *cappv1alpha1.Capp) {
+		container := liveContainer(c)
+		container.Env = append(container.Env, corev1.EnvVar{Name: "DB_PASSWORD", ValueFrom: &corev1.EnvVarSource{
+			SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "db"}, Key: "password"},
+		}})
+		container.EnvFrom = append(container.EnvFrom, corev1.EnvFromSource{
+			ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "settings"}},
+		})
+	})
 
 	w := e.PostJSON(trackedItem+"/migrate", MigrateRequest{TargetCluster: "c2", TargetNamespace: "team-b", DeleteSource: true})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())

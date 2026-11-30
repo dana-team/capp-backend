@@ -223,145 +223,264 @@ func TestPrepareDependentResource(t *testing.T) {
 
 var managedLabels = map[string]string{consts.ManagedLabelKey: consts.ManagedLabelValue}
 
-func TestListManagedResources(t *testing.T) {
-	t.Run("returns managed secrets and configmaps", func(t *testing.T) {
-		secret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "ns1", Labels: managedLabels},
-		}
-		cm := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "cm1", Namespace: "ns1", Labels: managedLabels},
-		}
-		k8sClient := testutil.FakeClient(t, secret, cm)
+// boundCapp returns a Capp in ns1 whose pod spec uses each named Secret
+// through an env var and each named ConfigMap through envFrom.
+func boundCapp(name string, secrets, configMaps []string) *cappv1alpha1.Capp {
+	capp := makeCapp(name, "ns1")
+	container := corev1.Container{Name: "app", Image: "nginx"}
+	for _, s := range secrets {
+		container.Env = append(container.Env, corev1.EnvVar{Name: "E_" + s, ValueFrom: &corev1.EnvVarSource{
+			SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: s}, Key: "k"},
+		}})
+	}
+	for _, cm := range configMaps {
+		container.EnvFrom = append(container.EnvFrom, corev1.EnvFromSource{
+			ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: cm}},
+		})
+	}
+	capp.Spec.ConfigurationSpec.Template.Spec.Containers = []corev1.Container{container}
+	return capp
+}
 
-		secrets, configMaps, err := listManagedResources(context.Background(), k8sClient, "ns1")
+func managedSecret(name, namespace, value string) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: managedLabels},
+		Type:       corev1.SecretTypeOpaque,
+		Data:       map[string][]byte{"k": []byte(value)},
+	}
+}
+
+func managedConfigMap(name, namespace, value string) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: managedLabels},
+		Data:       map[string]string{"k": value},
+	}
+}
+
+func TestListBoundResources(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("returns only managed objects the Capp is bound to", func(t *testing.T) {
+		capp := boundCapp("app", []string{"bound", "unmanaged", "missing"}, []string{"cm"})
+		unmanaged := managedSecret("unmanaged", "ns1", "v")
+		unmanaged.Labels = nil
+		k8sClient := testutil.FakeClient(t,
+			managedSecret("bound", "ns1", "v"),
+			unmanaged,
+			managedSecret("unbound", "ns1", "v"),
+			managedConfigMap("cm", "ns1", "v"),
+			managedConfigMap("other-cm", "ns1", "v"),
+			managedSecret("bound", "other-ns", "v"),
+		)
+
+		d, err := listBoundResources(ctx, k8sClient, capp)
 		require.NoError(t, err)
-		assert.Len(t, secrets, 1)
-		assert.Equal(t, "s1", secrets[0].Name)
-		assert.Len(t, configMaps, 1)
-		assert.Equal(t, "cm1", configMaps[0].Name)
+		require.Len(t, d.secrets, 1)
+		assert.Equal(t, "bound", d.secrets[0].Name)
+		require.Len(t, d.configMaps, 1)
+		assert.Equal(t, "cm", d.configMaps[0].Name)
 	})
 
-	t.Run("excludes unlabeled resources", func(t *testing.T) {
-		managed := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "managed", Namespace: "ns1", Labels: managedLabels},
-		}
-		unlabeled := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "unlabeled", Namespace: "ns1"},
-		}
-		k8sClient := testutil.FakeClient(t, managed, unlabeled)
+	t.Run("includes the log shipping password Secret", func(t *testing.T) {
+		capp := makeCapp("app", "ns1")
+		capp.Spec.LogSpec.PasswordSecret = "log-creds"
+		k8sClient := testutil.FakeClient(t, managedSecret("log-creds", "ns1", "v"))
 
-		secrets, _, err := listManagedResources(context.Background(), k8sClient, "ns1")
+		d, err := listBoundResources(ctx, k8sClient, capp)
 		require.NoError(t, err)
-		assert.Len(t, secrets, 1)
-		assert.Equal(t, "managed", secrets[0].Name)
+		require.Len(t, d.secrets, 1)
+		assert.Equal(t, "log-creds", d.secrets[0].Name)
 	})
 
-	t.Run("excludes resources from other namespaces", func(t *testing.T) {
-		inScope := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "source", Labels: managedLabels},
-		}
-		outOfScope := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "s2", Namespace: "other", Labels: managedLabels},
-		}
-		k8sClient := testutil.FakeClient(t, inScope, outOfScope)
+	t.Run("a Capp bound to nothing carries nothing", func(t *testing.T) {
+		k8sClient := testutil.FakeClient(t, managedSecret("s", "ns1", "v"), managedConfigMap("cm", "ns1", "v"))
 
-		secrets, _, err := listManagedResources(context.Background(), k8sClient, "source")
+		d, err := listBoundResources(ctx, k8sClient, makeCapp("app", "ns1"))
 		require.NoError(t, err)
-		assert.Len(t, secrets, 1)
-		assert.Equal(t, "s1", secrets[0].Name)
+		assert.Empty(t, d.secrets)
+		assert.Empty(t, d.configMaps)
 	})
 
-	t.Run("returns empty slices when no managed resources exist", func(t *testing.T) {
-		k8sClient := testutil.FakeClient(t)
-
-		secrets, configMaps, err := listManagedResources(context.Background(), k8sClient, "empty-ns")
-		require.NoError(t, err)
-		assert.Empty(t, secrets)
-		assert.Empty(t, configMaps)
+	t.Run("returns a read error", func(t *testing.T) {
+		k8sClient := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				return fmt.Errorf("api down")
+			},
+		})
+		_, err := listBoundResources(ctx, k8sClient, boundCapp("app", []string{"s"}, nil))
+		require.ErrorContains(t, err, "api down")
 	})
 }
 
+func TestSameContent(t *testing.T) {
+	t.Run("secret", func(t *testing.T) {
+		a := managedSecret("s", "ns1", "v")
+		b := managedSecret("s", "ns2", "v")
+		b.Labels = map[string]string{"other": "x"}
+		b.Annotations = map[string]string{"a": "b"}
+		immutable := true
+		b.Immutable = &immutable
+		assert.True(t, sameSecret(a, b), "labels, annotations and immutable are ignored")
+
+		b.Data["k"] = []byte("w")
+		assert.False(t, sameSecret(a, b), "different value")
+
+		c := managedSecret("s", "ns2", "v")
+		c.Data["extra"] = []byte("v")
+		assert.False(t, sameSecret(a, c), "extra key")
+
+		d := managedSecret("s", "ns2", "v")
+		d.Type = corev1.SecretTypeDockerConfigJson
+		assert.False(t, sameSecret(a, d), "different type")
+
+		assert.True(t, sameSecret(&corev1.Secret{Data: nil}, &corev1.Secret{Data: map[string][]byte{}}), "nil equals empty")
+	})
+
+	t.Run("configmap", func(t *testing.T) {
+		a := managedConfigMap("cm", "ns1", "v")
+		b := managedConfigMap("cm", "ns2", "v")
+		assert.True(t, sameConfigMap(a, b))
+
+		b.BinaryData = map[string][]byte{"bin": {1}}
+		assert.False(t, sameConfigMap(a, b), "binaryData differs")
+
+		c := managedConfigMap("cm", "ns2", "w")
+		assert.False(t, sameConfigMap(a, c), "data differs")
+
+		assert.True(t, sameConfigMap(&corev1.ConfigMap{}, &corev1.ConfigMap{Data: map[string]string{}, BinaryData: map[string][]byte{}}), "nil equals empty")
+	})
+}
+
+func secretsOf(objs ...*corev1.Secret) []corev1.Secret {
+	out := make([]corev1.Secret, 0, len(objs))
+	for _, o := range objs {
+		out = append(out, *o)
+	}
+	return out
+}
+
+func requireConflict(t *testing.T, err error, contains string) {
+	t.Helper()
+	var apiErr *apierrors.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, apierrors.CodeConflict, apiErr.Code)
+	assert.Contains(t, apiErr.Message, contains)
+}
+
 func TestCopyDependentResources(t *testing.T) {
-	t.Run("copies secrets and configmaps to target", func(t *testing.T) {
-		secrets := []corev1.Secret{
-			{ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "src", UID: "uid1", ResourceVersion: "1", Labels: managedLabels}},
-		}
-		configMaps := []corev1.ConfigMap{
-			{ObjectMeta: metav1.ObjectMeta{Name: "cm1", Namespace: "src", UID: "uid2", ResourceVersion: "2", Labels: managedLabels}},
-		}
+	ctx := context.Background()
+	getSecret := func(c client.Client, name string) error {
+		return c.Get(ctx, client.ObjectKey{Namespace: "target-ns", Name: name}, &corev1.Secret{})
+	}
+
+	t.Run("creates missing objects on the target", func(t *testing.T) {
+		src := managedSecret("s1", "src", "v")
+		src.UID, src.ResourceVersion = "uid1", "1"
 		targetClient := testutil.FakeClient(t)
 
-		err := copyDependentResources(context.Background(), targetClient, "target-ns", secrets, configMaps)
+		res, err := copyDependentResources(ctx, targetClient, "target-ns", dependents{
+			secrets:    secretsOf(src),
+			configMaps: []corev1.ConfigMap{*managedConfigMap("cm1", "src", "v")},
+		})
 		require.NoError(t, err)
+		assert.Len(t, res.created.secrets, 1)
+		assert.Len(t, res.created.configMaps, 1)
+		assert.Empty(t, res.reusedSecrets)
 
 		var s corev1.Secret
-		require.NoError(t, targetClient.Get(context.Background(), client.ObjectKey{Namespace: "target-ns", Name: "s1"}, &s))
-		assert.Equal(t, "target-ns", s.Namespace)
-
-		var cm corev1.ConfigMap
-		require.NoError(t, targetClient.Get(context.Background(), client.ObjectKey{Namespace: "target-ns", Name: "cm1"}, &cm))
-		assert.Equal(t, "target-ns", cm.Namespace)
+		require.NoError(t, targetClient.Get(ctx, client.ObjectKey{Namespace: "target-ns", Name: "s1"}, &s))
+		assert.Equal(t, []byte("v"), s.Data["k"])
+		require.NoError(t, targetClient.Get(ctx, client.ObjectKey{Namespace: "target-ns", Name: "cm1"}, &corev1.ConfigMap{}))
 	})
 
-	t.Run("returns conflict on existing secret", func(t *testing.T) {
-		existing := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "collision", Namespace: "target-ns"},
-		}
-		targetClient := testutil.FakeClient(t, existing)
+	t.Run("reuses a managed object with the same content", func(t *testing.T) {
+		existing := managedSecret("shared", "target-ns", "v")
+		existing.Annotations = map[string]string{"note": "target only"}
+		existingCM := managedConfigMap("shared-cm", "target-ns", "v")
+		targetClient := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if obj.GetName() == "shared" || obj.GetName() == "shared-cm" {
+					t.Fatalf("reused object %s must not be written", obj.GetName())
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		}, existing, existingCM)
 
-		secrets := []corev1.Secret{
-			{ObjectMeta: metav1.ObjectMeta{Name: "collision", Namespace: "src"}},
-		}
-		err := copyDependentResources(context.Background(), targetClient, "target-ns", secrets, nil)
-		require.Error(t, err)
-
-		var apiErr *apierrors.APIError
-		require.ErrorAs(t, err, &apiErr)
-		assert.Equal(t, apierrors.CodeConflict, apiErr.Code)
-		assert.Contains(t, apiErr.Message, "collision")
-	})
-
-	t.Run("returns conflict on existing configmap", func(t *testing.T) {
-		existing := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: "collision", Namespace: "dest"},
-		}
-		targetClient := testutil.FakeClient(t, existing)
-
-		configMaps := []corev1.ConfigMap{
-			{ObjectMeta: metav1.ObjectMeta{Name: "collision", Namespace: "src"}},
-		}
-		err := copyDependentResources(context.Background(), targetClient, "dest", nil, configMaps)
-		require.Error(t, err)
-
-		var apiErr *apierrors.APIError
-		require.ErrorAs(t, err, &apiErr)
-		assert.Equal(t, apierrors.CodeConflict, apiErr.Code)
-		assert.Contains(t, apiErr.Message, "collision")
-	})
-
-	t.Run("no writes when collision detected", func(t *testing.T) {
-		existing := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "s2", Namespace: "target-ns"},
-		}
-		targetClient := testutil.FakeClient(t, existing)
-
-		secrets := []corev1.Secret{
-			{ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "src", Labels: managedLabels}},
-			{ObjectMeta: metav1.ObjectMeta{Name: "s2", Namespace: "src", Labels: managedLabels}},
-		}
-		err := copyDependentResources(context.Background(), targetClient, "target-ns", secrets, nil)
-		require.Error(t, err)
-
-		// s1 should not have been created since collision check runs before writes
-		var s corev1.Secret
-		getErr := targetClient.Get(context.Background(), client.ObjectKey{Namespace: "target-ns", Name: "s1"}, &s)
-		assert.Error(t, getErr)
-	})
-
-	t.Run("succeeds with empty resource lists", func(t *testing.T) {
-		targetClient := testutil.FakeClient(t)
-		err := copyDependentResources(context.Background(), targetClient, "target-ns", nil, nil)
+		res, err := copyDependentResources(ctx, targetClient, "target-ns", dependents{
+			secrets:    secretsOf(managedSecret("shared", "src", "v"), managedSecret("own", "src", "v")),
+			configMaps: []corev1.ConfigMap{*managedConfigMap("shared-cm", "src", "v")},
+		})
 		require.NoError(t, err)
+		assert.Equal(t, []string{"shared"}, res.reusedSecrets)
+		assert.Equal(t, []string{"shared-cm"}, res.reusedConfigMaps)
+		require.Len(t, res.created.secrets, 1)
+		assert.Equal(t, "own", res.created.secrets[0].Name)
+		assert.Empty(t, res.created.configMaps)
+	})
+
+	t.Run("conflict on different content, before any write", func(t *testing.T) {
+		targetClient := testutil.FakeClient(t, managedSecret("s2", "target-ns", "old"))
+
+		_, err := copyDependentResources(ctx, targetClient, "target-ns", dependents{
+			secrets: secretsOf(managedSecret("s1", "src", "v"), managedSecret("s2", "src", "new")),
+		})
+		requireConflict(t, err, `Secret "s2" already exists on the target with different content`)
+		assert.NotContains(t, err.Error(), "new")
+		assert.Error(t, getSecret(targetClient, "s1"), "nothing is created after a conflict")
+	})
+
+	t.Run("conflict on an unmanaged object with the same content", func(t *testing.T) {
+		unmanaged := managedConfigMap("cm", "target-ns", "v")
+		unmanaged.Labels = nil
+		targetClient := testutil.FakeClient(t, unmanaged)
+
+		_, err := copyDependentResources(ctx, targetClient, "target-ns", dependents{
+			configMaps: []corev1.ConfigMap{*managedConfigMap("cm", "src", "v")},
+		})
+		requireConflict(t, err, `ConfigMap "cm" already exists on the target and is not managed`)
+	})
+
+	t.Run("succeeds with nothing to copy", func(t *testing.T) {
+		res, err := copyDependentResources(ctx, testutil.FakeClient(t), "target-ns", dependents{})
+		require.NoError(t, err)
+		assert.Empty(t, res.created.secrets)
+	})
+
+	t.Run("AlreadyExists from a concurrent create is reused when it qualifies", func(t *testing.T) {
+		targetClient := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if obj.GetName() == "raced" {
+					// Another migration creates the same object first.
+					require.NoError(t, c.Create(ctx, managedSecret("raced", "target-ns", "v")))
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		})
+
+		res, err := copyDependentResources(ctx, targetClient, "target-ns", dependents{
+			secrets: secretsOf(managedSecret("raced", "src", "v")),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"raced"}, res.reusedSecrets)
+		assert.Empty(t, res.created.secrets)
+	})
+
+	t.Run("AlreadyExists with different content is a conflict and rolls back", func(t *testing.T) {
+		targetClient := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if obj.GetName() == "raced" {
+					require.NoError(t, c.Create(ctx, managedSecret("raced", "target-ns", "other")))
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		})
+
+		_, err := copyDependentResources(ctx, targetClient, "target-ns", dependents{
+			secrets: secretsOf(managedSecret("first", "src", "v"), managedSecret("raced", "src", "v")),
+		})
+		requireConflict(t, err, `Secret "raced"`)
+		require.Error(t, getSecret(targetClient, "first"), "first should have been cleaned up")
+		assert.NoError(t, getSecret(targetClient, "raced"), "the other request's object is kept")
 	})
 
 	t.Run("rolls back created secrets on later secret create failure", func(t *testing.T) {
@@ -378,20 +497,14 @@ func TestCopyDependentResources(t *testing.T) {
 			},
 		})
 
-		secrets := []corev1.Secret{
-			{ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "src", Labels: managedLabels}},
-			{ObjectMeta: metav1.ObjectMeta{Name: "s2", Namespace: "src", Labels: managedLabels}},
-		}
-		err := copyDependentResources(context.Background(), targetClient, "target-ns", secrets, nil)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "transient API error")
-
-		var s corev1.Secret
-		getErr := targetClient.Get(context.Background(), client.ObjectKey{Namespace: "target-ns", Name: "s1"}, &s)
-		assert.Error(t, getErr, "s1 should have been cleaned up")
+		_, err := copyDependentResources(ctx, targetClient, "target-ns", dependents{
+			secrets: secretsOf(managedSecret("s1", "src", "v"), managedSecret("s2", "src", "v")),
+		})
+		require.ErrorContains(t, err, "transient API error")
+		assert.Error(t, getSecret(targetClient, "s1"), "s1 should have been cleaned up")
 	})
 
-	t.Run("rolls back secrets on configmap create failure", func(t *testing.T) {
+	t.Run("rolls back created secrets but keeps reused ones on configmap create failure", func(t *testing.T) {
 		targetClient := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{
 			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 				if _, ok := obj.(*corev1.ConfigMap); ok {
@@ -399,20 +512,15 @@ func TestCopyDependentResources(t *testing.T) {
 				}
 				return c.Create(ctx, obj, opts...)
 			},
+		}, managedSecret("shared", "target-ns", "v"))
+
+		_, err := copyDependentResources(ctx, targetClient, "target-ns", dependents{
+			secrets:    secretsOf(managedSecret("s1", "src", "v"), managedSecret("shared", "src", "v")),
+			configMaps: []corev1.ConfigMap{*managedConfigMap("cm1", "src", "v")},
 		})
-
-		secrets := []corev1.Secret{
-			{ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "src", Labels: managedLabels}},
-		}
-		configMaps := []corev1.ConfigMap{
-			{ObjectMeta: metav1.ObjectMeta{Name: "cm1", Namespace: "src", Labels: managedLabels}},
-		}
-		err := copyDependentResources(context.Background(), targetClient, "target-ns", secrets, configMaps)
 		require.Error(t, err)
-
-		var s corev1.Secret
-		getErr := targetClient.Get(context.Background(), client.ObjectKey{Namespace: "target-ns", Name: "s1"}, &s)
-		assert.Error(t, getErr, "s1 should have been cleaned up")
+		require.Error(t, getSecret(targetClient, "s1"), "s1 should have been cleaned up")
+		assert.NoError(t, getSecret(targetClient, "shared"), "a reused object is never deleted")
 	})
 
 	t.Run("returns original error when cleanup also fails", func(t *testing.T) {
@@ -428,20 +536,14 @@ func TestCopyDependentResources(t *testing.T) {
 				return c.Create(ctx, obj, opts...)
 			},
 			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-				if _, ok := obj.(*corev1.Secret); ok {
-					return fmt.Errorf("delete also failed")
-				}
-				return c.Delete(ctx, obj, opts...)
+				return fmt.Errorf("delete also failed")
 			},
 		})
 
-		secrets := []corev1.Secret{
-			{ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "src", Labels: managedLabels}},
-			{ObjectMeta: metav1.ObjectMeta{Name: "s2", Namespace: "src", Labels: managedLabels}},
-		}
-		err := copyDependentResources(context.Background(), targetClient, "target-ns", secrets, nil)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "create failed", "original error must be returned, not cleanup error")
+		_, err := copyDependentResources(ctx, targetClient, "target-ns", dependents{
+			secrets: secretsOf(managedSecret("s1", "src", "v"), managedSecret("s2", "src", "v")),
+		})
+		require.ErrorContains(t, err, "create failed", "original error must be returned, not cleanup error")
 	})
 }
 

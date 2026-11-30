@@ -131,7 +131,7 @@ func TestMigrateBackendPolicy(t *testing.T) {
 		{name: "source deletion failure preserves destination", deleteSource: true, failDelete: true}, {name: "source execution denial has no fallback", failRead: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			capp := &cappv1alpha1.Capp{ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "team-a"}}
+			capp := boundMigrationCapp("secret", "")
 			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "secret", Namespace: "team-a", Labels: map[string]string{consts.ManagedLabelKey: consts.ManagedLabelValue}}, Data: map[string][]byte{"key": []byte("source-value")}}
 			sourceGets, destinationCreates := 0, 0
 			source := aggregateClient(t, interceptor.Funcs{
@@ -172,12 +172,13 @@ func TestMigrateBackendPolicy(t *testing.T) {
 			body, err := json.Marshal(capps.MigrateRequest{TargetCluster: "c2", TargetNamespace: "team-a", DeleteSource: tc.deleteSource})
 			require.NoError(t, err)
 			w := policyRequest(r, http.MethodPost, "/api/v1/clusters/c1/namespaces/team-a/capps/app/migrate", string(body))
-			require.Equal(t, 1, sourceGets)
 			if tc.failRead {
+				require.Equal(t, 1, sourceGets)
 				require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 				require.Zero(t, destinationCreates)
 				return
 			}
+			require.Equal(t, 2, sourceGets, "the Capp, then the Secret it is bound to")
 			require.Equal(t, 2, destinationCreates)
 			if tc.failCreate {
 				require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
@@ -476,12 +477,14 @@ func (e *migrationExecution) handler(t *testing.T) http.HandlerFunc {
 			case http.MethodGet:
 				e.reads.Add(1)
 				switch {
-				case strings.HasSuffix(r.URL.Path, "/secrets"):
-					body = corev1.SecretList{TypeMeta: metav1.TypeMeta{APIVersion: corev1.SchemeGroupVersion.String(), Kind: "SecretList"}}
-				case strings.HasSuffix(r.URL.Path, "/configmaps"):
-					body = corev1.ConfigMapList{TypeMeta: metav1.TypeMeta{APIVersion: corev1.SchemeGroupVersion.String(), Kind: "ConfigMapList"}}
+				case strings.HasSuffix(r.URL.Path, "/secrets/db"), strings.HasSuffix(r.URL.Path, "/configmaps/settings"):
+					// The bound objects are read by name; missing ones are skipped.
+					w.WriteHeader(http.StatusNotFound)
+					body = metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonNotFound, Code: http.StatusNotFound}
 				case r.Header.Get("Authorization") == "Bearer c1-backend-token" && strings.Contains(r.URL.Path, "/namespaces/team-a/"):
-					body = cappv1alpha1.Capp{TypeMeta: metav1.TypeMeta{APIVersion: cappv1alpha1.GroupVersion.String(), Kind: "Capp"}, ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "team-a"}}
+					capp := boundMigrationCapp("db", "settings")
+					capp.TypeMeta = metav1.TypeMeta{APIVersion: cappv1alpha1.GroupVersion.String(), Kind: "Capp"}
+					body = capp
 				default:
 					w.WriteHeader(http.StatusNotFound)
 					body = metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonNotFound, Code: http.StatusNotFound}
@@ -531,4 +534,21 @@ func (e *migrationExecution) requireResult(t *testing.T, w *httptest.ResponseRec
 		wantDeletes = 1
 	}
 	require.Equal(t, wantDeletes, e.deletes.Load())
+}
+
+// boundMigrationCapp returns the Capp "app" in team-a, bound to the named
+// Secret and ConfigMap (either may be empty): migration carries only those.
+func boundMigrationCapp(secret, configMap string) *cappv1alpha1.Capp {
+	container := corev1.Container{Name: "app", Image: "web:1"}
+	if secret != "" {
+		container.Env = []corev1.EnvVar{{Name: "SECRET", ValueFrom: &corev1.EnvVarSource{
+			SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secret}, Key: "key"},
+		}}}
+	}
+	if configMap != "" {
+		container.EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: configMap}}}}
+	}
+	capp := &cappv1alpha1.Capp{ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "team-a"}}
+	capp.Spec.ConfigurationSpec.Template.Spec.Containers = []corev1.Container{container}
+	return capp
 }

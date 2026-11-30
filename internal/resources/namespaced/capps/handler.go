@@ -338,20 +338,23 @@ func (h *Handler) migrate(c *gin.Context) {
 		return
 	}
 
-	secrets, configMaps, err := listManagedResources(ctx, sourceClient, namespace)
+	bound, err := listBoundResources(ctx, sourceClient, &sourceCapp)
 	if err != nil {
-		apierrors.Respond(c, apierrors.NewInternal(fmt.Errorf("list managed resources: %w", err)))
+		apierrors.Respond(c, err)
 		return
 	}
 
-	if err := copyDependentResources(ctx, targetClient, req.TargetNamespace, secrets, configMaps); err != nil {
+	copied, err := copyDependentResources(ctx, targetClient, req.TargetNamespace, bound)
+	if err != nil {
 		apierrors.Respond(c, err)
 		return
 	}
 
 	targetCapp := prepareCapp(&sourceCapp, req.TargetNamespace, effectiveHostname)
 	if err := targetClient.Create(ctx, targetCapp); err != nil {
-		if cleanupErr := cleanupResources(ctx, targetClient, req.TargetNamespace, secrets, configMaps); cleanupErr != nil {
+		// Delete only what this request created: a reused object may be what
+		// another migrated Capp runs on.
+		if cleanupErr := cleanupResources(ctx, targetClient, req.TargetNamespace, copied.created.secrets, copied.created.configMaps); cleanupErr != nil {
 			_ = c.Error(fmt.Errorf("rollback copied resources: %w", cleanupErr))
 		}
 		apierrors.Respond(c, err)
@@ -359,20 +362,22 @@ func (h *Handler) migrate(c *gin.Context) {
 	}
 
 	resp := MigrateResponse{
-		Name:            name,
-		SourceCluster:   meta.Name,
-		SourceNamespace: namespace,
-		TargetCluster:   req.TargetCluster,
-		TargetNamespace: req.TargetNamespace,
+		Name:             name,
+		SourceCluster:    meta.Name,
+		SourceNamespace:  namespace,
+		TargetCluster:    req.TargetCluster,
+		TargetNamespace:  req.TargetNamespace,
+		ReusedSecrets:    copied.reusedSecrets,
+		ReusedConfigMaps: copied.reusedConfigMaps,
 	}
 
-	for i := range secrets {
-		resp.CopiedSecrets = append(resp.CopiedSecrets, secrets[i].Name)
+	for i := range copied.created.secrets {
+		resp.CopiedSecrets = append(resp.CopiedSecrets, copied.created.secrets[i].Name)
 	}
-	for i := range configMaps {
-		resp.CopiedConfigMaps = append(resp.CopiedConfigMaps, configMaps[i].Name)
+	for i := range copied.created.configMaps {
+		resp.CopiedConfigMaps = append(resp.CopiedConfigMaps, copied.created.configMaps[i].Name)
 	}
-	resp.Warnings = h.recordMigrated(c, targetClient, req, targetCapp, secrets, configMaps)
+	resp.Warnings = h.recordMigrated(c, targetClient, req, targetCapp, copied.created.secrets, copied.created.configMaps)
 
 	if req.DeleteSource {
 		if err := sourceClient.Delete(ctx, &sourceCapp); err != nil {
