@@ -192,7 +192,7 @@ func TestHandlerUpdateManagedNamespaceQuota(t *testing.T) {
 	quota := existingResourceQuota(ns.Name, "4", "4Gi")
 	quota.UID = "quota-uid"
 	quota.Annotations = map[string]string{"keep": "value"}
-	quota.Status.Used = corev1.ResourceList{corev1.ResourceLimitsCPU: resource.MustParse("3")}
+	quota.Status.Used = corev1.ResourceList{corev1.ResourceRequestsCPU: resource.MustParse("3")}
 	var writes []string
 	storage := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
 		switch obj.(type) {
@@ -486,8 +486,31 @@ func TestHandlerUpdateManagedNamespaceQuotaOnly(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	quota := &corev1.ResourceQuota{}
 	require.NoError(t, storage.Get(t.Context(), client.ObjectKey{Name: ns.Name + "-quota", Namespace: ns.Name}, quota))
-	cpu := quota.Spec.Hard[corev1.ResourceLimitsCPU]
+	cpu := quota.Spec.Hard[corev1.ResourceRequestsCPU]
 	require.Equal(t, "2", cpu.String())
+}
+
+func TestHandlerUpdateManagedNamespaceReplacesLegacyLimitsQuota(t *testing.T) {
+	ns, _ := membershipObjects(t, []authorization.Binding{})
+	legacy := &corev1.ResourceQuota{
+		ObjectMeta: metav1.ObjectMeta{Name: ns.Name + "-quota", Namespace: ns.Name, ResourceVersion: "1"},
+		Spec: corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{
+			corev1.ResourceLimitsCPU:    resource.MustParse("4"),
+			corev1.ResourceLimitsMemory: resource.MustParse("8Gi"),
+		}},
+		Status: corev1.ResourceQuotaStatus{Used: corev1.ResourceList{
+			corev1.ResourceLimitsCPU: resource.MustParse("3"),
+		}},
+	}
+	storage := testutil.FakeClientAllowSAR(t, ns, legacy)
+	w := membershipRequest(membershipRouter(t, storage, "operator", zap.NewNop(), nil), http.MethodPut, ns.Name, `{"quota":{"cpu":"2","memory":"4Gi"}}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	quota := &corev1.ResourceQuota{}
+	require.NoError(t, storage.Get(t.Context(), client.ObjectKeyFromObject(legacy), quota))
+	require.Equal(t, corev1.ResourceList{
+		corev1.ResourceRequestsCPU:    resource.MustParse("2"),
+		corev1.ResourceRequestsMemory: resource.MustParse("4Gi"),
+	}, quota.Spec.Hard)
 }
 
 func TestHandlerUpdateManagedNamespaceImmutablePolicyQuota(t *testing.T) {

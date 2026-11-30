@@ -28,7 +28,8 @@ type UsedQuotaInfo struct {
 	Pods   *int   `json:"pods,omitempty"`
 }
 
-// QuotaInfo holds the hard limits and current usage from a namespace's ResourceQuota.
+// QuotaInfo holds the hard values and current usage from a namespace's
+// ResourceQuota. CPU and Memory are its requests.cpu and requests.memory.
 type QuotaInfo struct {
 	CPU    string         `json:"cpu,omitempty"`
 	Memory string         `json:"memory,omitempty"`
@@ -69,7 +70,8 @@ type NamespaceItem struct {
 	Drift *drift.Drift `json:"drift,omitempty"`
 }
 
-// ResourceQuota is the requested CPU/memory/pod limits for a namespace.
+// ResourceQuota is the requested quota for a namespace: CPU and Memory cap the
+// sum of the pods' requests (requests.cpu, requests.memory), Pods their number.
 type ResourceQuota struct {
 	CPU    string `json:"cpu,omitempty"`
 	Memory string `json:"memory,omitempty"`

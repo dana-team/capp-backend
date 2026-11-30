@@ -39,6 +39,15 @@ const (
 	roleBindingNameSuffix = "-capp-access"
 )
 
+// legacyQuotaResources maps each resource a namespace quota caps to the key
+// that earlier versions wrote for it. Quotas created before the switch to
+// requests still hold limits.cpu/limits.memory: they are read as the namespace's
+// quota until the next update replaces them with requests.
+var legacyQuotaResources = map[corev1.ResourceName]corev1.ResourceName{
+	corev1.ResourceRequestsCPU:    corev1.ResourceLimitsCPU,
+	corev1.ResourceRequestsMemory: corev1.ResourceLimitsMemory,
+}
+
 // listKubernetes uses the OpenShift Projects API with the user-scoped client,
 // which returns only projects the user has access to. On vanilla Kubernetes the
 // admin client lists all CAPP-labeled namespaces and a SelfSubjectAccessReview
@@ -634,14 +643,14 @@ func generateResourceList(quota resourceQuota) (corev1.ResourceList, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid CPU quota: %w", err)
 		}
-		resList[corev1.ResourceLimitsCPU] = cpu
+		resList[corev1.ResourceRequestsCPU] = cpu
 	}
 	if quota.Memory != "" {
 		memory, err := resource.ParseQuantity(quota.Memory)
 		if err != nil {
 			return nil, fmt.Errorf("invalid memory quota: %w", err)
 		}
-		resList[corev1.ResourceLimitsMemory] = memory
+		resList[corev1.ResourceRequestsMemory] = memory
 	}
 	if quota.Pods != 0 {
 		pods, err := resource.ParseQuantity(fmt.Sprintf("%d", quota.Pods))
@@ -703,28 +712,34 @@ func listQuotaInfoMap(ctx context.Context, adminClient client.Client, logger *za
 }
 
 // quotaInfoFromK8s converts a Kubernetes ResourceQuota into a QuotaInfo DTO.
+// CPU and memory are the requests.* entries; a quota that has none of them but
+// the limits.* entry an earlier version wrote reports that one instead, with its
+// own usage, so a namespace created before the switch shows its quota and no
+// drift until it is next updated.
 func quotaInfoFromK8s(quota *corev1.ResourceQuota) *QuotaInfo {
 	info := &QuotaInfo{}
-	if cpu, ok := quota.Spec.Hard[corev1.ResourceLimitsCPU]; ok {
+	used := &UsedQuotaInfo{}
+	hasUsed := false
+
+	cpuKey := quotaKey(quota, corev1.ResourceRequestsCPU)
+	if cpu, ok := quota.Spec.Hard[cpuKey]; ok {
 		info.CPU = cpu.String()
 	}
-	if mem, ok := quota.Spec.Hard[corev1.ResourceLimitsMemory]; ok {
+	if cpu, ok := quota.Status.Used[cpuKey]; ok {
+		used.CPU = cpu.String()
+		hasUsed = true
+	}
+	memoryKey := quotaKey(quota, corev1.ResourceRequestsMemory)
+	if mem, ok := quota.Spec.Hard[memoryKey]; ok {
 		info.Memory = mem.String()
+	}
+	if mem, ok := quota.Status.Used[memoryKey]; ok {
+		used.Memory = mem.String()
+		hasUsed = true
 	}
 	if pods, ok := quota.Spec.Hard[corev1.ResourcePods]; ok {
 		v := int(pods.Value())
 		info.Pods = &v
-	}
-
-	used := &UsedQuotaInfo{}
-	hasUsed := false
-	if cpu, ok := quota.Status.Used[corev1.ResourceLimitsCPU]; ok {
-		used.CPU = cpu.String()
-		hasUsed = true
-	}
-	if mem, ok := quota.Status.Used[corev1.ResourceLimitsMemory]; ok {
-		used.Memory = mem.String()
-		hasUsed = true
 	}
 	if pods, ok := quota.Status.Used[corev1.ResourcePods]; ok {
 		v := int(pods.Value())
@@ -738,13 +753,33 @@ func quotaInfoFromK8s(quota *corev1.ResourceQuota) *QuotaInfo {
 	return info
 }
 
+// quotaKey returns the key the quota holds for a requests resource: the key
+// itself, or its legacy limits key when only that one is set.
+func quotaKey(quota *corev1.ResourceQuota, requests corev1.ResourceName) corev1.ResourceName {
+	if _, ok := quota.Spec.Hard[requests]; ok {
+		return requests
+	}
+	if legacy := legacyQuotaResources[requests]; legacy != "" {
+		if _, ok := quota.Spec.Hard[legacy]; ok {
+			return legacy
+		}
+	}
+	return requests
+}
+
 // canUpdateQuota checks if the new quota is valid and can be applied to the existing quota.
-// A missing resource key in new is treated as a decrease to zero.
+// A missing resource key in new is treated as a decrease to zero, except for a
+// legacy limits.* key that new replaces with its requests.* key: the quota does
+// not track requests usage yet, so there is nothing to compare the new value
+// with, and the API server counts it once the quota is updated.
 func canUpdateQuota(existing, new corev1.ResourceQuota) error {
 	zero := resource.MustParse("0")
 	for resName, existingQty := range existing.Spec.Hard {
 		newQty, exists := new.Spec.Hard[resName]
 		if !exists {
+			if replacedByRequests(resName, new) {
+				continue
+			}
 			newQty = zero
 		} else if newQty.Cmp(existingQty) >= 0 {
 			continue
@@ -755,4 +790,16 @@ func canUpdateQuota(existing, new corev1.ResourceQuota) error {
 		}
 	}
 	return nil
+}
+
+// replacedByRequests reports whether name is a legacy limits key whose
+// requests key the new quota sets.
+func replacedByRequests(name corev1.ResourceName, new corev1.ResourceQuota) bool {
+	for requests, legacy := range legacyQuotaResources {
+		if legacy == name {
+			_, ok := new.Spec.Hard[requests]
+			return ok
+		}
+	}
+	return false
 }
