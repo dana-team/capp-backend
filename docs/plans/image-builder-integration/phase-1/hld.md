@@ -20,7 +20,7 @@ Enable a Capp to track either a user-configured exact tag or the preferred tag f
 ### Main flow
 
 1. A user configures either a static container image or a registry reference, credential reference, and either an exact tag or a semver range with an optional tag prefix on a Capp.
-2. The operator polls the registry on configuration changes and its scheduled interval.
+2. The operator polls the registry when the tracked image source or credential changes and on its scheduled interval; unrelated reconciliations reuse a fresh observation.
 3. The operator uses the exact tag, or filters tags by prefix and selects the highest tag matching the semver range, then resolves the selected tag to an immutable digest.
 4. The operator derives the Capp workload template from its configuration, overlaying the selected digest only when the selected tag or resolved digest differs from the last deployed result; it does not mutate the Capp spec.
 5. Existing Capp rollout behavior creates and progresses the resulting revision.

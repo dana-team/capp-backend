@@ -56,11 +56,11 @@ The operator watches `CappConfig` updates and requeues every Capp so all shared 
 
 ### Reconciliation and status
 
-On a configuration change and each poll, the operator reads the referenced Secret, discovers the selected tag, resolves its manifest digest, and compares `<repository>@<digest>` with the named container's effective derived image. A mismatch updates that container in the derived Knative Service template; a match does not create a revision. Registry, trust, credential, selection, and resolution failures leave the Capp spec and existing workload image unchanged and schedule a retry. A newly tracked Capp without an existing workload is not deployed until resolution succeeds.
+On a tracked image-source or credential change and each poll, the operator reads the referenced Secret, discovers the selected tag, resolves its manifest digest, and compares `<repository>@<digest>` with the named container's effective derived image. Unrelated reconciliations reuse an observation while its source, credential Secret resource version, and polling interval remain current. A mismatch updates that container in the derived Knative Service template; a match does not create a revision. Registry, trust, credential, selection, and resolution failures leave the Capp spec and existing workload image unchanged and schedule a retry. A newly tracked Capp without an existing workload is not deployed until resolution succeeds.
 
 #### Reconciliation and status contract
 
-Add `status.imageUpdate` with `selectedTag`, `resolvedDigest`, `lastObservedTime`, and `conditions`. Its `ImageUpdateResolved` condition is `True` with reason `Resolved` after a successful lookup; it is `False` with one of `CredentialNotFound`, `CredentialInvalid`, `RegistryUnauthorized`, `RegistryUnavailable`, `NoMatchingTag`, or `ManifestNotFound` otherwise. Messages must not contain Secret data.
+Add `status.imageUpdate` with `selectedTag`, `resolvedDigest`, `lastObservedTime`, `observedSecretResourceVersion`, and `conditions`. Its `ImageUpdateResolved` condition is `True` with reason `Resolved` after a successful lookup; it is `False` with one of `CredentialNotFound`, `CredentialInvalid`, `RegistryUnauthorized`, `RegistryUnavailable`, `NoMatchingTag`, or `ManifestNotFound` otherwise. Messages must not contain Secret data.
 
 `CredentialInvalid` covers a Secret with the wrong type, missing `.dockerconfigjson` key, invalid Docker configuration, or no credential matching the configured registry host. `RegistryUnauthorized` means the registry rejected an applicable credential.
 
