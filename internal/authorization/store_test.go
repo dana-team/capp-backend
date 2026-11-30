@@ -111,6 +111,32 @@ func TestStoreLookupSnapshot(t *testing.T) {
 	require.True(t, unchanged.Allows("alice", nil, []string{RoleEditor}))
 }
 
+func TestStoreAuthorizeOperator(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		change    func(*corev1.ConfigMap, *corev1.Namespace)
+		wantError error
+	}{
+		{name: "ready namespace without a binding"},
+		{name: "unmanaged namespace", change: func(_ *corev1.ConfigMap, ns *corev1.Namespace) { ns.Labels = nil }, wantError: ErrDenied},
+		{name: "pending namespace association", change: func(cm *corev1.ConfigMap, _ *corev1.Namespace) { cm.Annotations = nil }, wantError: ErrUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cm, ns := readyObjects("team-a")
+			if tt.change != nil {
+				tt.change(cm, ns)
+			}
+			state, err := staticStore(t, cm, ns).AuthorizeOperator(ns.Name, "operator")
+			if tt.wantError != nil {
+				require.ErrorIs(t, err, tt.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.True(t, state.Ready())
+		})
+	}
+}
+
 func TestStoreEligible(t *testing.T) {
 	cm, ns := readyObjects("team-a")
 	s := staticStore(t, cm, ns)
@@ -145,6 +171,28 @@ func TestStoreEligible(t *testing.T) {
 	got, _ = s.Eligible("bob", nil, []string{RoleViewer, RoleEditor})
 	require.Empty(t, got)
 	require.Equal(t, PolicyInvalid, s.Lookup(ns.Name).Reason)
+}
+
+func TestStoreOperatorEligible(t *testing.T) {
+	cm, ns := readyObjects("team-a")
+	s := staticStore(t, cm, ns)
+	withoutPolicy := ns.DeepCopy()
+	withoutPolicy.Name = "team-b"
+	withoutPolicy.UID = "team-b"
+	require.NoError(t, s.informers[namespaces].GetIndexer().Add(withoutPolicy))
+	protected := ns.DeepCopy()
+	protected.Name = cm.Namespace
+	protected.UID = "protected"
+	require.NoError(t, s.informers[namespaces].GetIndexer().Add(protected))
+
+	got, complete := s.OperatorEligible()
+	require.True(t, complete)
+	require.Len(t, got, 2)
+	require.Equal(t, []string{"team-a", "team-b"}, []string{got[0].Namespace.Name, got[1].Namespace.Name})
+	for _, state := range got {
+		require.True(t, state.Ready())
+		require.Empty(t, state.Bindings())
+	}
 }
 
 func TestNewStore(t *testing.T) {

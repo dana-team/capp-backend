@@ -18,15 +18,9 @@ var (
 // Identity must be authenticated and roles must come from the server's API rule.
 // The returned state identifies the policy and namespace used for this decision.
 func (s *Store) Authorize(namespace, username string, groups, allowedRoles []string) (NamespaceState, error) {
-	if username == "" || len(validation.ValidateNamespaceName(namespace, false)) != 0 {
-		return NamespaceState{}, ErrDenied
-	}
-	state := s.Lookup(namespace)
-	if state.Reason == CacheNotReady {
-		return state, ErrUnavailable
-	}
-	if err := s.CheckTarget(namespace); err != nil {
-		return NamespaceState{}, err
+	state, err := s.authorizeTarget(namespace, username)
+	if err != nil {
+		return state, err
 	}
 	if !state.Allows(username, groups, allowedRoles) {
 		return state, ErrDenied
@@ -36,6 +30,36 @@ func (s *Store) Authorize(namespace, username string, groups, allowedRoles []str
 	}
 	if !state.Ready() {
 		return state, ErrDenied
+	}
+	return state, nil
+}
+
+// AuthorizeOperator checks that an operator target is a ready managed namespace.
+// It deliberately does not require a namespace policy binding.
+func (s *Store) AuthorizeOperator(namespace, username string) (NamespaceState, error) {
+	state, err := s.authorizeTarget(namespace, username)
+	if err != nil {
+		return state, err
+	}
+	if state.Reason == AssociationPending {
+		return state, ErrUnavailable
+	}
+	if !state.Ready() {
+		return state, ErrDenied
+	}
+	return state, nil
+}
+
+func (s *Store) authorizeTarget(namespace, username string) (NamespaceState, error) {
+	if username == "" || len(validation.ValidateNamespaceName(namespace, false)) != 0 {
+		return NamespaceState{}, ErrDenied
+	}
+	state := s.Lookup(namespace)
+	if state.Reason == CacheNotReady {
+		return state, ErrUnavailable
+	}
+	if err := s.CheckTarget(namespace); err != nil {
+		return NamespaceState{}, err
 	}
 	return state, nil
 }

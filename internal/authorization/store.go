@@ -209,6 +209,31 @@ func (s *Store) Eligible(username string, groups, allowedRoles []string) ([]Name
 	return result, true
 }
 
+// OperatorEligible returns every observed managed namespace that is safe for
+// operator access. Operator authority comes from server configuration rather
+// than an assignment, so these states intentionally carry no policy details.
+func (s *Store) OperatorEligible() ([]NamespaceState, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if !s.synced {
+		return nil, false
+	}
+	objects := s.informers[namespaces].GetIndexer().List()
+	result := make([]NamespaceState, 0, len(objects))
+	for _, object := range objects {
+		ns, ok := object.(*corev1.Namespace)
+		if !ok || ns.DeletionTimestamp != nil || ns.Labels[consts.ManagedNameSpaceLabelKey] != consts.ManagedLabelValue {
+			continue
+		}
+		if s.CheckTarget(ns.Name) != nil {
+			continue
+		}
+		result = append(result, NamespaceState{Namespace: ns.DeepCopy(), Reason: Ready})
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Namespace.Name < result[j].Namespace.Name })
+	return result, true
+}
+
 func (s *Store) handleWatchError(ctx context.Context, collection int, err error) {
 	s.setDegraded(collection, true)
 	klog.FromContext(ctx).Error(nil, "authorization observation failed", "collection", collectionNames[collection], "reason", authorizationErrorReason(err))

@@ -197,7 +197,11 @@ func TestNew(t *testing.T) {
 			}
 			require.Equal(t, tt.operator, fields["operator"])
 			if called {
-				require.Equal(t, "policy", fields["authority"])
+				wantAuthority := "policy"
+				if tt.operator {
+					wantAuthority = "operator"
+				}
+				require.Equal(t, wantAuthority, fields["authority"])
 			} else {
 				require.Equal(t, "none", fields["authority"])
 			}
@@ -246,10 +250,10 @@ func TestNewOperators(t *testing.T) {
 		{name: "operator configuration is cluster scoped", user: "bob", operatorUsers: []string{"bob"}, clusterName: "c2", method: http.MethodPut, status: http.StatusForbidden},
 		{name: "protected target", user: "bob", operatorUsers: []string{"bob"}, method: http.MethodDelete, suffix: "/capp-system", status: http.StatusForbidden},
 		{name: "invalid target", user: "bob", operatorUsers: []string{"bob"}, method: http.MethodPut, suffix: "/Bad_Name", status: http.StatusForbidden},
-		{name: "operator has no resource grant", user: "bob", operatorUsers: []string{"bob"}, synced: true, method: http.MethodGet, suffix: "/team-a/configmaps/item", status: http.StatusForbidden},
+		{name: "operator edits managed namespace resources", user: "bob", operatorUsers: []string{"bob"}, synced: true, method: http.MethodDelete, suffix: "/team-a/configmaps/item", status: http.StatusOK},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			target := requestpolicy.Target{Store: unsynced, OperatorUsers: tt.operatorUsers, OperatorGroups: tt.operatorGroups}
+			target := requestpolicy.Target{Store: unsynced, ExecutionClient: testutil.FakeClient(t), OperatorUsers: tt.operatorUsers, OperatorGroups: tt.operatorGroups}
 			if tt.synced {
 				target.Store = store
 			}
@@ -276,6 +280,11 @@ func TestNewOperators(t *testing.T) {
 			called := false
 			handler := func(c *gin.Context) {
 				called = true
+				if strings.Contains(c.FullPath(), "/configmaps/") {
+					require.True(t, requestpolicy.RequireExecution(c))
+					c.Status(http.StatusOK)
+					return
+				}
 				operator, _, allowed := requestpolicy.RequireNamespaceAccess(c)
 				require.True(t, allowed)
 				require.True(t, operator)

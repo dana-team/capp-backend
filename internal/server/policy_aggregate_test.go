@@ -133,7 +133,6 @@ func TestListAggregate(t *testing.T) {
 			allowed      []string
 			status       int
 		}{
-			{name: "no matching role including operator", caller: "operator", store: store, status: http.StatusOK},
 			{name: "grant outside boundary", caller: "alice", store: store, allowed: []string{"team-b"}, status: http.StatusOK},
 			{name: "pending association", caller: "alice", store: pending, status: http.StatusOK},
 			{name: "initial observation incomplete", caller: "alice", store: unsynced, status: http.StatusServiceUnavailable},

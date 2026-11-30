@@ -338,7 +338,7 @@ func TestPrepareMigrationCredentials(t *testing.T) {
 func TestMigrate(t *testing.T) {
 	for _, mode := range []string{config.AuthModePassthrough, config.AuthModeOpenShift} {
 		t.Run(mode, func(t *testing.T) {
-			scenarios := []string{"copy", "move", "source denied", "source unavailable", "destination denied", "destination unhealthy", "unknown destination", "same target", "same target denied", "identical endpoints", "malformed body"}
+			scenarios := []string{"copy", "move", "source denied", "source unavailable", "destination operator bypasses binding", "destination unhealthy", "unknown destination", "same target", "same target operator bypasses binding", "identical endpoints", "malformed body"}
 			if mode == config.AuthModePassthrough {
 				scenarios = append(scenarios, "destination rejected", "destination unavailable")
 			}
@@ -351,7 +351,7 @@ func TestMigrate(t *testing.T) {
 					}
 					destinationStore, _, _ := policyStore(t, func(cm *corev1.ConfigMap, _ *corev1.Namespace) {
 						role := authorization.RoleEditor
-						if scenario == "destination denied" {
+						if scenario == "destination operator bypasses binding" {
 							role = authorization.RoleViewer
 						}
 						cm.Data["policy.json"] = aggregatePolicyJSON(t, "team-a", []authorization.Binding{{Kind: rbacv1.UserKind, Name: destinationUser, Role: role}})
@@ -360,7 +360,7 @@ func TestMigrate(t *testing.T) {
 					targetCluster, targetNamespace := "c2", "team-a"
 					status := http.StatusOK
 					switch scenario {
-					case "source denied", "destination denied", "destination rejected", "destination unavailable", "unknown destination", "same target denied":
+					case "source denied", "destination rejected", "destination unavailable", "unknown destination":
 						status = http.StatusForbidden
 					case "source unavailable", "destination unhealthy":
 						status = http.StatusServiceUnavailable
@@ -373,7 +373,7 @@ func TestMigrate(t *testing.T) {
 					if scenario == "identical endpoints" {
 						targetCluster = "c1"
 					}
-					if scenario == "same target" || scenario == "same target denied" {
+					if scenario == "same target" || scenario == "same target operator bypasses binding" {
 						targetCluster, targetNamespace = "c1", "team-b"
 					}
 					users := map[string]authv1.UserInfo{"c1": {Username: "editor"}, "c2": {Username: destinationUser}}
@@ -396,7 +396,7 @@ func TestMigrate(t *testing.T) {
 						require.NoError(t, err)
 						cc.SetHealthy(false)
 					}
-					if scenario == "same target" || scenario == "same target denied" {
+					if scenario == "same target" || scenario == "same target operator bypasses binding" {
 						ns := sourceStore.Lookup("team-a").Namespace.DeepCopy()
 						ns.Name = "team-b"
 						_, err := observations.CoreV1().Namespaces().Create(t.Context(), ns, metav1.CreateOptions{})
@@ -404,7 +404,7 @@ func TestMigrate(t *testing.T) {
 						cm = cm.DeepCopy()
 						cm.Name = authorization.PolicyName("c1", "team-b")
 						role := authorization.RoleEditor
-						if scenario == "same target denied" {
+						if scenario == "same target operator bypasses binding" {
 							role = authorization.RoleViewer
 						}
 						cm.Data["policy.json"] = aggregatePolicyJSON(t, "team-b", []authorization.Binding{{Kind: rbacv1.UserKind, Name: "editor", Role: role}})
