@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -345,7 +347,7 @@ func TestMigrate(t *testing.T) {
 	})
 
 	t.Run("success with dependent resources", func(t *testing.T) {
-		sourceCapp := makeCapp("my-app", "ns1")
+		sourceCapp := boundCapp("my-app", []string{"s1"}, []string{"cm1"})
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 			Name: "s1", Namespace: "ns1",
 			Labels: map[string]string{"dana.io/capp-managed": "true"},
@@ -375,6 +377,103 @@ func TestMigrate(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 		assert.Equal(t, []string{"s1"}, resp.CopiedSecrets)
 		assert.Equal(t, []string{"cm1"}, resp.CopiedConfigMaps)
+	})
+
+	t.Run("Capps sharing a Secret migrate one after another", func(t *testing.T) {
+		appA := boundCapp("app-a", []string{"shared", "only-a"}, []string{"cm"})
+		appB := boundCapp("app-b", []string{"shared"}, []string{"cm"})
+		unbound := managedSecret("unbound", "ns1", "v")
+		sourceClient := testutil.FakeClient(t, appA, appB,
+			managedSecret("shared", "ns1", "v"), managedSecret("only-a", "ns1", "v"),
+			managedConfigMap("cm", "ns1", "v"), unbound)
+		targetClient := testutil.FakeClient(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "target-ns"}})
+
+		mgr := &testutil.MockClusterManager{
+			GetFn: func(name string) (*cluster.ClusterClient, error) { return targetCC, nil },
+			ClientForFn: func(_ *cluster.ClusterClient, _ auth.ClusterCredential) (client.Client, error) {
+				return targetClient, nil
+			},
+			IsNamespaceAllowedFn: func(_ *cluster.ClusterClient, _ string) bool { return true },
+		}
+		e := migrateEngine(t, sourceClient, mgr)
+		migrate := func(name string) MigrateResponse {
+			w := e.PostJSON("/namespaces/ns1/capps/"+name+"/migrate", MigrateRequest{
+				TargetCluster: "target-cluster", TargetNamespace: "target-ns",
+			})
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var resp MigrateResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			return resp
+		}
+
+		a := migrate("app-a")
+		assert.ElementsMatch(t, []string{"shared", "only-a"}, a.CopiedSecrets)
+		assert.Equal(t, []string{"cm"}, a.CopiedConfigMaps)
+		assert.Empty(t, a.ReusedSecrets)
+
+		b := migrate("app-b")
+		assert.Empty(t, b.CopiedSecrets)
+		assert.Empty(t, b.CopiedConfigMaps)
+		assert.Equal(t, []string{"shared"}, b.ReusedSecrets)
+		assert.Equal(t, []string{"cm"}, b.ReusedConfigMaps)
+
+		err := targetClient.Get(context.Background(), client.ObjectKey{Namespace: "target-ns", Name: "unbound"}, &corev1.Secret{})
+		assert.True(t, k8serrors.IsNotFound(err), "a Secret no migrated Capp is bound to is not copied")
+	})
+
+	t.Run("shared Secret changed on the source since the first migration", func(t *testing.T) {
+		appB := boundCapp("app-b", []string{"shared"}, nil)
+		sourceClient := testutil.FakeClient(t, appB, managedSecret("shared", "ns1", "new"))
+		targetClient := testutil.FakeClient(t,
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "target-ns"}},
+			managedSecret("shared", "target-ns", "old"))
+
+		mgr := &testutil.MockClusterManager{
+			GetFn: func(name string) (*cluster.ClusterClient, error) { return targetCC, nil },
+			ClientForFn: func(_ *cluster.ClusterClient, _ auth.ClusterCredential) (client.Client, error) {
+				return targetClient, nil
+			},
+			IsNamespaceAllowedFn: func(_ *cluster.ClusterClient, _ string) bool { return true },
+		}
+		w := migrateEngine(t, sourceClient, mgr).PostJSON("/namespaces/ns1/capps/app-b/migrate", MigrateRequest{
+			TargetCluster: "target-cluster", TargetNamespace: "target-ns",
+		})
+		assert.Equal(t, http.StatusConflict, w.Code)
+		assert.Contains(t, w.Body.String(), "different content")
+		assert.NotContains(t, w.Body.String(), "old")
+
+		err := targetClient.Get(context.Background(), client.ObjectKey{Namespace: "target-ns", Name: "app-b"}, &cappv1alpha1.Capp{})
+		assert.True(t, k8serrors.IsNotFound(err), "no Capp is created after a conflict")
+	})
+
+	t.Run("failed Capp create keeps reused objects", func(t *testing.T) {
+		appB := boundCapp("app-b", []string{"shared", "own"}, nil)
+		sourceClient := testutil.FakeClient(t, appB, managedSecret("shared", "ns1", "v"), managedSecret("own", "ns1", "v"))
+		targetClient := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if _, ok := obj.(*cappv1alpha1.Capp); ok {
+					return fmt.Errorf("webhook said no")
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		}, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "target-ns"}}, managedSecret("shared", "target-ns", "v"))
+
+		mgr := &testutil.MockClusterManager{
+			GetFn: func(name string) (*cluster.ClusterClient, error) { return targetCC, nil },
+			ClientForFn: func(_ *cluster.ClusterClient, _ auth.ClusterCredential) (client.Client, error) {
+				return targetClient, nil
+			},
+			IsNamespaceAllowedFn: func(_ *cluster.ClusterClient, _ string) bool { return true },
+		}
+		w := migrateEngine(t, sourceClient, mgr).PostJSON("/namespaces/ns1/capps/app-b/migrate", MigrateRequest{
+			TargetCluster: "target-cluster", TargetNamespace: "target-ns",
+		})
+		require.NotEqual(t, http.StatusOK, w.Code)
+
+		ctx := context.Background()
+		require.NoError(t, targetClient.Get(ctx, client.ObjectKey{Namespace: "target-ns", Name: "shared"}, &corev1.Secret{}), "reused Secret kept")
+		err := targetClient.Get(ctx, client.ObjectKey{Namespace: "target-ns", Name: "own"}, &corev1.Secret{})
+		assert.True(t, k8serrors.IsNotFound(err), "created Secret rolled back")
 	})
 
 	t.Run("target cluster not found", func(t *testing.T) {
@@ -489,8 +588,8 @@ func TestMigrate(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, w.Code)
 	})
 
-	t.Run("secret collision on target", func(t *testing.T) {
-		sourceCapp := makeCapp("my-app", "ns1")
+	t.Run("unmanaged secret of the same name on target", func(t *testing.T) {
+		sourceCapp := boundCapp("my-app", []string{"s1"}, nil)
 		sourceSecret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 			Name: "s1", Namespace: "ns1",
 			Labels: map[string]string{"dana.io/capp-managed": "true"},
@@ -645,7 +744,7 @@ func TestMigrate(t *testing.T) {
 	})
 
 	t.Run("cleans up copied resources when capp create fails", func(t *testing.T) {
-		sourceCapp := makeCapp("my-app", "ns1")
+		sourceCapp := boundCapp("my-app", []string{"s1"}, []string{"cm1"})
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 			Name: "s1", Namespace: "ns1",
 			Labels: map[string]string{"dana.io/capp-managed": "true"},
@@ -686,8 +785,8 @@ func TestMigrate(t *testing.T) {
 		require.Error(t, getCM, "configmap should have been cleaned up")
 	})
 
-	t.Run("configmap collision on target", func(t *testing.T) {
-		sourceCapp := makeCapp("my-app", "ns1")
+	t.Run("unmanaged configmap of the same name on target", func(t *testing.T) {
+		sourceCapp := boundCapp("my-app", nil, []string{"cm1"})
 		sourceCM := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 			Name: "cm1", Namespace: "ns1",
 			Labels: map[string]string{"dana.io/capp-managed": "true"},

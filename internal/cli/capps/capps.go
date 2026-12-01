@@ -544,6 +544,9 @@ func (h *handler) RegisterMigrateCommand(parent *cobra.Command) {
 				if len(result.CopiedSecrets) > 0 || len(result.CopiedConfigMaps) > 0 {
 					summary += fmt.Sprintf(" (copied: %d secrets, %d configmaps)", len(result.CopiedSecrets), len(result.CopiedConfigMaps))
 				}
+				if len(result.ReusedSecrets) > 0 || len(result.ReusedConfigMaps) > 0 {
+					summary += fmt.Sprintf(" (reused on target: %d secrets, %d configmaps)", len(result.ReusedSecrets), len(result.ReusedConfigMaps))
+				}
 				if result.SourceDeleted {
 					summary += " (source deleted)"
 				}

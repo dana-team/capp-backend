@@ -544,7 +544,7 @@ cappctl delete capps my-app --cluster prod --namespace my-team -y
 cappctl migrate capps <name> [flags]
 ```
 
-Migrates a Capp to another cluster or namespace. Copies the Capp and its managed Secrets/ConfigMaps to the target. Optionally deletes the source Capp after migration.
+Migrates a Capp to another cluster or namespace. Copies the Capp and the managed Secrets/ConfigMaps it is bound to; a bound object already on the target, managed and with the same content (for example from migrating another Capp that shares it), is reused and counted as "reused on target". Optionally deletes the source Capp after migration.
 
 **Required flags:**
 

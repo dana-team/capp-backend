@@ -169,6 +169,7 @@ func TestMigrate(t *testing.T) {
 			SourceDeleted:    false,
 			CopiedSecrets:    []string{"db-creds"},
 			CopiedConfigMaps: []string{"app-config"},
+			ReusedSecrets:    []string{"shared-registry"},
 		})
 	}))
 	defer srv.Close()
@@ -185,6 +186,7 @@ func TestMigrate(t *testing.T) {
 	out := buf.String()
 	assert.Contains(t, out, `Migrated "my-app" from east/ns1 to west/prod`)
 	assert.Contains(t, out, "copied: 1 secrets, 1 configmaps")
+	assert.Contains(t, out, "reused on target: 1 secrets, 0 configmaps")
 }
 
 func TestMigrateTargetHostname(t *testing.T) {

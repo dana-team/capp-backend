@@ -322,14 +322,21 @@ type MigrateRequest struct {
 
 // MigrateResponse is returned on successful migration.
 type MigrateResponse struct {
-	Name             string   `json:"name"`
-	SourceCluster    string   `json:"sourceCluster"`
-	SourceNamespace  string   `json:"sourceNamespace"`
-	TargetCluster    string   `json:"targetCluster"`
-	TargetNamespace  string   `json:"targetNamespace"`
-	SourceDeleted    bool     `json:"sourceDeleted"`
+	Name            string `json:"name"`
+	SourceCluster   string `json:"sourceCluster"`
+	SourceNamespace string `json:"sourceNamespace"`
+	TargetCluster   string `json:"targetCluster"`
+	TargetNamespace string `json:"targetNamespace"`
+	SourceDeleted   bool   `json:"sourceDeleted"`
+	// CopiedSecrets and CopiedConfigMaps are the managed objects the Capp is
+	// bound to that this request created on the target.
 	CopiedSecrets    []string `json:"copiedSecrets,omitempty"`
 	CopiedConfigMaps []string `json:"copiedConfigMaps,omitempty"`
+	// ReusedSecrets and ReusedConfigMaps are bound objects already on the
+	// target, managed and with the same content (for example copied there by
+	// the migration of another Capp that shares them), used as they are.
+	ReusedSecrets    []string `json:"reusedSecrets,omitempty"`
+	ReusedConfigMaps []string `json:"reusedConfigMaps,omitempty"`
 
 	// Warnings reports desired states that could not be recorded.
 	Warnings []Warning `json:"warnings,omitempty"`

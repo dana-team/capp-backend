@@ -223,86 +223,95 @@ func specReferences(spec *cappv1alpha1.CappSpec, kind Kind, name string) bool {
 
 // references reports whether any container or volume in the pod spec uses the resource.
 func references(spec *corev1.PodSpec, kind Kind, name string) bool {
-	if kind == KindSecret {
-		for _, ps := range spec.ImagePullSecrets {
-			if ps.Name == name {
+	return walkPodSpec(spec, func(k Kind, n string) bool { return k == kind && n == name })
+}
+
+// Referenced returns the names of the Secrets and ConfigMaps the Capp is bound
+// to in any way: everything Find counts, including the log shipping password
+// Secret. Each name appears once, in the order first seen. Migration uses it to
+// copy what the Capp needs, so it shares the walk with the delete guard and
+// cannot disagree with it.
+func Referenced(spec *cappv1alpha1.CappSpec) (secrets, configMaps []string) {
+	seen := map[Kind]map[string]bool{KindSecret: {}, KindConfigMap: {}}
+	add := func(kind Kind, name string) bool {
+		if name == "" || seen[kind][name] {
+			return false
+		}
+		seen[kind][name] = true
+		if kind == KindSecret {
+			secrets = append(secrets, name)
+		} else {
+			configMaps = append(configMaps, name)
+		}
+		return false
+	}
+	walkPodSpec(&spec.ConfigurationSpec.Template.Spec.PodSpec, add)
+	add(KindSecret, spec.LogSpec.PasswordSecret)
+	return secrets, configMaps
+}
+
+// walkPodSpec calls visit for every Secret and ConfigMap the pod spec uses and
+// stops as soon as visit returns true, which it then returns.
+func walkPodSpec(spec *corev1.PodSpec, visit func(Kind, string) bool) bool {
+	for _, ps := range spec.ImagePullSecrets {
+		if visit(KindSecret, ps.Name) {
+			return true
+		}
+	}
+	for _, containers := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
+		for i := range containers {
+			if walkContainer(&containers[i], visit) {
 				return true
 			}
 		}
 	}
-
-	containers := make([]corev1.Container, 0, len(spec.InitContainers)+len(spec.Containers))
-	containers = append(containers, spec.InitContainers...)
-	containers = append(containers, spec.Containers...)
-	for i := range containers {
-		if containerReferences(&containers[i], kind, name) {
-			return true
-		}
-	}
-
 	for i := range spec.Volumes {
-		if volumeReferences(&spec.Volumes[i].VolumeSource, kind, name) {
+		if walkVolume(&spec.Volumes[i].VolumeSource, visit) {
 			return true
 		}
 	}
 	return false
 }
 
-func containerReferences(c *corev1.Container, kind Kind, name string) bool {
+func walkContainer(c *corev1.Container, visit func(Kind, string) bool) bool {
 	for _, ef := range c.EnvFrom {
-		switch kind {
-		case KindSecret:
-			if ef.SecretRef != nil && ef.SecretRef.Name == name {
-				return true
-			}
-		case KindConfigMap:
-			if ef.ConfigMapRef != nil && ef.ConfigMapRef.Name == name {
-				return true
-			}
+		if ef.SecretRef != nil && visit(KindSecret, ef.SecretRef.Name) {
+			return true
+		}
+		if ef.ConfigMapRef != nil && visit(KindConfigMap, ef.ConfigMapRef.Name) {
+			return true
 		}
 	}
 	for _, e := range c.Env {
 		if e.ValueFrom == nil {
 			continue
 		}
-		switch kind {
-		case KindSecret:
-			if e.ValueFrom.SecretKeyRef != nil && e.ValueFrom.SecretKeyRef.Name == name {
-				return true
-			}
-		case KindConfigMap:
-			if e.ValueFrom.ConfigMapKeyRef != nil && e.ValueFrom.ConfigMapKeyRef.Name == name {
-				return true
-			}
+		if e.ValueFrom.SecretKeyRef != nil && visit(KindSecret, e.ValueFrom.SecretKeyRef.Name) {
+			return true
+		}
+		if e.ValueFrom.ConfigMapKeyRef != nil && visit(KindConfigMap, e.ValueFrom.ConfigMapKeyRef.Name) {
+			return true
 		}
 	}
 	return false
 }
 
-func volumeReferences(v *corev1.VolumeSource, kind Kind, name string) bool {
-	switch kind {
-	case KindSecret:
-		if v.Secret != nil && v.Secret.SecretName == name {
-			return true
-		}
-	case KindConfigMap:
-		if v.ConfigMap != nil && v.ConfigMap.Name == name {
-			return true
-		}
+func walkVolume(v *corev1.VolumeSource, visit func(Kind, string) bool) bool {
+	if v.Secret != nil && visit(KindSecret, v.Secret.SecretName) {
+		return true
+	}
+	if v.ConfigMap != nil && visit(KindConfigMap, v.ConfigMap.Name) {
+		return true
 	}
 	if v.Projected == nil {
 		return false
 	}
 	for _, src := range v.Projected.Sources {
-		switch kind {
-		case KindSecret:
-			if src.Secret != nil && src.Secret.Name == name {
-				return true
-			}
-		case KindConfigMap:
-			if src.ConfigMap != nil && src.ConfigMap.Name == name {
-				return true
-			}
+		if src.Secret != nil && visit(KindSecret, src.Secret.Name) {
+			return true
+		}
+		if src.ConfigMap != nil && visit(KindConfigMap, src.ConfigMap.Name) {
+			return true
 		}
 	}
 	return false

@@ -1,6 +1,6 @@
 # Capp Migration Guide
 
-Migrate a Capp and its dependent resources (Secrets, ConfigMaps) from one
+Migrate a Capp and the Secrets and ConfigMaps it is bound to from one
 cluster or namespace to another.
 
 ---
@@ -57,13 +57,50 @@ Destination authorization failures return the same 403 (`error.details.reason: P
   "targetNamespace": "team-beta",
   "sourceDeleted": false,
   "copiedSecrets": ["db-creds"],
-  "copiedConfigMaps": ["app-config"]
+  "copiedConfigMaps": ["app-config"],
+  "reusedSecrets": ["registry-pull"]
 }
 ```
 
-`copiedSecrets` and `copiedConfigMaps` list the managed resources that were
-copied to the target namespace. If a resource with the same name already
-exists on the target, the request fails with `409 Conflict` before any writes.
+`copiedSecrets` and `copiedConfigMaps` list the bound resources this request
+created in the target namespace. `reusedSecrets` and `reusedConfigMaps` list
+bound resources that were already there and were used as they are (see below).
+
+---
+
+## Secrets and ConfigMaps
+
+A migration carries the Secrets and ConfigMaps the Capp is **bound to in any
+way**: env `valueFrom` (`secretKeyRef`, `configMapKeyRef`), `envFrom`, volumes,
+projected volumes, `imagePullSecrets`, and the log shipping password Secret
+(`logSpec.passwordSecret`). Only objects labeled `dana.io/capp-managed=true` are
+copied; a bound object without the label is left out, and so is every managed
+object the Capp is not bound to.
+
+For each bound object, the target namespace decides what happens:
+
+| On the target | Result |
+|---|---|
+| Missing | Created; listed in `copiedSecrets` / `copiedConfigMaps` |
+| Managed, same content | Reused without a write; listed in `reusedSecrets` / `reusedConfigMaps` |
+| Not managed (no `dana.io/capp-managed=true`) | `409 Conflict` before any write |
+| Managed, different content | `409 Conflict` before any write |
+
+"Same content" means the Secret `type` and `data`, or the ConfigMap `data` and
+`binaryData`. Labels, annotations and `immutable` are not compared. The 409
+names the object (`Secret "db" already exists on the target with different
+content`), never its values.
+
+This is what lets Capps that share a Secret or ConfigMap be migrated to the
+same target one after another (as the UI's "Migrate Selected" does): the first
+migration creates the object, the next ones reuse it. If the shared object was
+changed on either side in between, the next migration answers 409 instead of
+running the Capp on a copy it was not written for; align the two by hand and
+retry.
+
+When a migration fails after creating objects, it deletes only the objects it
+created. A reused object is never deleted, because another Capp on the target
+may run on it.
 
 ---
 
@@ -99,7 +136,7 @@ hostname.
 | 401 | Missing, invalid or rejected source identity. |
 | 403 | Endpoint allowlist/policy denial, Kubernetes-mode RBAC denial, execution permission failure, or target webhook rejection. Backend-policy also returns `POLICY_DENIED` for unknown destinations, rejected destination tokens, unavailable destination reviewers, and missing, unsynchronized, or pending destination policy state. |
 | 404 | Source Capp not found; Kubernetes-mode destination validation also returns this for an unknown target cluster or missing target namespace |
-| 409 | Capp, Secret, or ConfigMap already exists on the target |
+| 409 | The Capp already exists on the target, or a bound Secret or ConfigMap exists there without the `dana.io/capp-managed` label or with different content |
 | 500 | Internal server error |
 | 503 | Source identity verification is unavailable (`INTERNAL_ERROR`, `identity verification is unavailable`), source policy state is unavailable (`POLICY_UNAVAILABLE`), or a cluster is unhealthy (`CLUSTER_UNHEALTHY`). Backend-policy checks destination health only after destination authorization succeeds. |
 
@@ -112,12 +149,14 @@ target cluster's `CappConfig` to resolve.
 
 ## Limitations
 
-- All managed Secrets and ConfigMaps in the source namespace are copied — the
-  namespace is the ownership boundary, not individual Capp references.
+- Only the managed Secrets and ConfigMaps the Capp is bound to are copied. A
+  Secret the application reads without a spec reference (for example through
+  the Kubernetes API) is not carried along.
 - Status and Knative revision history are not migrated — the target Capp
   starts fresh.
-- If a dependent resource create fails mid-batch, previously created resources
-  remain on the target and must be cleaned up manually.
+- Rollback after a failure is best effort: if deleting an object the request
+  created also fails, it stays on the target. Repeating the same request reuses
+  it, because its content matches the source.
 
 ---
 

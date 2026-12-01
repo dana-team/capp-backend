@@ -2107,14 +2107,26 @@ components:
           type: array
           items:
             type: string
-          description: Names of Secrets copied to the target namespace.
+          description: Names of bound Secrets this request created in the target namespace.
           example: ["db-creds"]
         copiedConfigMaps:
           type: array
           items:
             type: string
-          description: Names of ConfigMaps copied to the target namespace.
+          description: Names of bound ConfigMaps this request created in the target namespace.
           example: ["app-config"]
+        reusedSecrets:
+          type: array
+          items:
+            type: string
+          description: Names of bound Secrets that already existed in the target namespace, managed and with the same content, and were used as they are.
+          example: ["shared-registry"]
+        reusedConfigMaps:
+          type: array
+          items:
+            type: string
+          description: Names of bound ConfigMaps that already existed in the target namespace, managed and with the same content, and were used as they are.
+          example: ["shared-config"]
         warnings:
           type: array
           description: Desired states that could not be recorded.
@@ -4691,10 +4703,24 @@ paths:
       tags: [capps]
       summary: Migrate a Capp to another cluster or namespace
       description: |
-        Creates a copy of the Capp on the target cluster and namespace, including
-        all managed dependent resources (Secrets and ConfigMaps labeled
-        `dana.io/capp-managed=true`). Optionally deletes the source Capp after
-        successful creation on the target.
+        Creates a copy of the Capp on the target cluster and namespace, together
+        with the managed Secrets and ConfigMaps (labeled
+        `dana.io/capp-managed=true`) the Capp is bound to in any way: env
+        `valueFrom`, `envFrom`, volumes, projected volumes, `imagePullSecrets`
+        and the log shipping password Secret (`logSpec.passwordSecret`). Bound
+        objects without the label, and managed objects the Capp is not bound
+        to, are not copied. Optionally deletes the source Capp after successful
+        creation on the target.
+
+        **Shared Secrets and ConfigMaps:** a bound object that already exists
+        on the target, carries the managed label and has the same content
+        (Secret `type` and `data`; ConfigMap `data` and `binaryData`; labels and
+        annotations are not compared) is reused as it is and listed in
+        `reusedSecrets`/`reusedConfigMaps`, so Capps that share one can be
+        migrated to the same target one after another, and a request repeated
+        after a partial failure succeeds. An existing object without the label,
+        or with different content, is a 409 before any write. A failed
+        migration deletes only the objects it created, never a reused one.
 
         **Hostname handling:** When the source Capp has a custom hostname
         (`routeSpec.hostname`), copying without a different `targetHostname`
@@ -4756,7 +4782,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         "409":
-          description: Capp, Secret, or ConfigMap already exists on the target.
+          description: The Capp already exists on the target, or a bound Secret or ConfigMap exists there without the dana.io/capp-managed label or with different content. The message names the object only, never its values.
           content:
             application/json:
               schema:
