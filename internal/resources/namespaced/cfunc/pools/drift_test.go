@@ -14,10 +14,12 @@ import (
 // new field through ToK8s/FromK8s — otherwise the round-trip assertions break.
 func fullPoolRequest() PoolRequest {
 	poolSize := 4
+	gracePeriod := int64(90)
 	return PoolRequest{
-		Name:     "roundtrip-pool",
-		Flavor:   "python",
-		PoolSize: &poolSize,
+		Name:                          "roundtrip-pool",
+		Flavor:                        "python",
+		PoolSize:                      &poolSize,
+		TerminationGracePeriodSeconds: &gracePeriod,
 		Env: []EnvVar{
 			{Name: "PLAIN", Value: "val"},
 			{Name: "FROM_SECRET", ValueFrom: &EnvVarSource{SecretKeyRef: &KeySelector{Name: "s1", Key: "k1"}}},
@@ -60,6 +62,7 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, "ns1", env.Namespace)
 		assert.Equal(t, pyImage, env.Spec.Runtime.Image, "Flavor not written by ToK8s")
 		assert.Equal(t, *req.PoolSize, env.Spec.Poolsize, "PoolSize not written by ToK8s")
+		assert.Equal(t, *req.TerminationGracePeriodSeconds, env.Spec.TerminationGracePeriod, "TerminationGracePeriodSeconds not written by ToK8s")
 		assert.Equal(t, req.Advanced.BuildImage, env.Spec.Builder.Image, "Advanced.BuildImage not written by ToK8s")
 		assert.Equal(t, req.Advanced.BuildCommand, env.Spec.Builder.Command, "Advanced.BuildCommand not written by ToK8s")
 		assertResources(t, resourcesOf("300m", "200Mi", "600m", "400Mi"), env.Spec.Resources)
@@ -72,6 +75,7 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, req.Name, resp.Name, "Name not read by FromK8s")
 		assert.Equal(t, req.Flavor, resp.Flavor, "Flavor not read by FromK8s")
 		assert.Equal(t, *req.PoolSize, resp.PoolSize, "PoolSize not read by FromK8s")
+		assert.Equal(t, *req.TerminationGracePeriodSeconds, resp.TerminationGracePeriodSeconds, "TerminationGracePeriodSeconds not read by FromK8s")
 		require.NotNil(t, resp.Builder, "Builder not read by FromK8s")
 		assert.Equal(t, req.Advanced.BuildImage, resp.Builder.Image, "Advanced.BuildImage not read by FromK8s")
 		assert.Equal(t, req.Advanced.BuildCommand, resp.Builder.Command, "Advanced.BuildCommand not read by FromK8s")

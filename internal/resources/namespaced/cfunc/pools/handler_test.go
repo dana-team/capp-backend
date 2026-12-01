@@ -35,12 +35,14 @@ const (
 
 func testConfig() config.CfuncConfig {
 	return config.CfuncConfig{
-		Enabled:          true,
-		RegistryPrefix:   prefix,
-		ImagePullSecret:  "regcred",
-		AllowCustomBuild: true,
-		MaxPoolSize:      10,
-		DefaultSize:      "small",
+		Enabled:                          true,
+		RegistryPrefix:                   prefix,
+		ImagePullSecret:                  "regcred",
+		AllowCustomBuild:                 true,
+		MaxPoolSize:                      10,
+		TerminationGracePeriodSeconds:    60,
+		MaxTerminationGracePeriodSeconds: 360,
+		DefaultSize:                      "small",
 		Sizes: map[string]config.ResourceSize{
 			"small": {
 				Requests: config.ResourceQuantities{CPU: "100m", Memory: "128Mi"},
@@ -187,7 +189,7 @@ func TestCreate_WritesTheValuesBehindFlavorAndDefaultSize(t *testing.T) {
 	assert.Equal(t, "regcred", env.Spec.ImagePullSecret)
 	assert.Equal(t, 3, env.Spec.Poolsize)
 	// Fission v1.27.0 treats an omitted grace period as 0 seconds.
-	assert.Equal(t, int64(360), env.Spec.TerminationGracePeriod)
+	assert.Equal(t, int64(60), env.Spec.TerminationGracePeriod, "the configured default")
 	assertResources(t, resourcesOf("100m", "128Mi", "200m", "256Mi"), env.Spec.Resources)
 	assert.Empty(t, env.Labels)
 	assert.Empty(t, env.Annotations)
@@ -201,7 +203,7 @@ func TestCreate_WritesTheValuesBehindFlavorAndDefaultSize(t *testing.T) {
 	assert.Equal(t, pyImage, resp.Image)
 	require.NotNil(t, resp.Builder)
 	assert.Equal(t, prefix+"/python-builder:1.35.0", resp.Builder.Image)
-	assert.Equal(t, int64(360), resp.TerminationGracePeriodSeconds)
+	assert.Equal(t, int64(60), resp.TerminationGracePeriodSeconds)
 	require.NotNil(t, resp.Resources)
 	assert.Equal(t, "100m", resp.Resources.Requests.CPU)
 	assert.Equal(t, "256Mi", resp.Resources.Limits.Memory)
@@ -670,8 +672,29 @@ func TestUpdate_ZeroGracePeriodIsReplaced(t *testing.T) {
 	w := h.PutJSON(nsPath+"/py", map[string]any{"name": "py", "flavor": "python"})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	assert.Equal(t, int64(360), stored(t, k8sClient, "py").Spec.TerminationGracePeriod)
-	assert.Equal(t, int64(360), decode[PoolResponse](t, w).TerminationGracePeriodSeconds)
+	assert.Equal(t, int64(60), stored(t, k8sClient, "py").Spec.TerminationGracePeriod)
+	assert.Equal(t, int64(60), decode[PoolResponse](t, w).TerminationGracePeriodSeconds)
+}
+
+func TestTerminationGracePeriodOverride(t *testing.T) {
+	h, k8sClient := engine(t)
+
+	w := h.PostJSON(nsPath, map[string]any{"name": "py", "flavor": "python", "terminationGracePeriodSeconds": 361})
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	assert.Contains(t, errorMessage(t, w), "terminationGracePeriodSeconds 361 is above the maximum of 360")
+
+	w = h.PostJSON(nsPath, map[string]any{"name": "py", "flavor": "python", "terminationGracePeriodSeconds": 120})
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.Equal(t, int64(120), stored(t, k8sClient, "py").Spec.TerminationGracePeriod)
+	assert.Equal(t, int64(120), decode[PoolResponse](t, w).TerminationGracePeriodSeconds)
+
+	w = h.PutJSON(nsPath+"/py", map[string]any{"name": "py", "flavor": "python"})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, int64(120), stored(t, k8sClient, "py").Spec.TerminationGracePeriod, "a PUT without the field keeps the pool's value")
+
+	w = h.PutJSON(nsPath+"/py", map[string]any{"name": "py", "flavor": "python", "terminationGracePeriodSeconds": 30})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, int64(30), stored(t, k8sClient, "py").Spec.TerminationGracePeriod)
 }
 
 func TestUpdate_ResponseCanBeSentBack(t *testing.T) {

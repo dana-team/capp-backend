@@ -198,6 +198,13 @@ config:
       # Highest poolSize a request may ask for. Each warm pod reserves the
       # resources of its size.
       maxPoolSize: 10
+      # Seconds a pool pod that is being stopped may finish the calls it is
+      # serving, for a pool whose request names none. 0 kills it at once, so
+      # calls in flight during a pool update or scale-down fail; a longer
+      # value keeps the pod's quota while it terminates.
+      terminationGracePeriodSeconds: 0
+      # Highest terminationGracePeriodSeconds a request may ask for.
+      maxTerminationGracePeriodSeconds: 360
       # Size used when a request names none. Must be a key of sizes.
       defaultSize: ""
       # Size name → resources of each warm pod. Required when enabled. No two

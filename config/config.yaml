@@ -235,6 +235,8 @@ resources:
   #   imagePullSecret: ""                 # Secret name; must exist in each namespace that holds a pool
   #   allowCustomBuild: false             # true lets a request's "advanced" block name its own build image and command
   #   maxPoolSize: 10                     # highest poolSize a request may ask for
+  #   terminationGracePeriodSeconds: 0    # seconds a stopping pool pod may finish its calls (0 kills it at once); a request may override it
+  #   maxTerminationGracePeriodSeconds: 360  # highest terminationGracePeriodSeconds a request may ask for
   #   defaultSize: small                  # size used when a request names none
   #   sizes:                              # size name (no dot) → resources of each warm pod
   #     small:
