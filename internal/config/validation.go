@@ -653,6 +653,12 @@ func validateCfunc(e *CfuncConfig) []error {
 	if e.MaxPoolSize < 1 {
 		errs = append(errs, fmt.Errorf("%s.maxPoolSize must be 1 or greater, got %d", prefix, e.MaxPoolSize))
 	}
+	if e.TerminationGracePeriodSeconds < 0 {
+		errs = append(errs, fmt.Errorf("%s.terminationGracePeriodSeconds must be 0 or greater, got %d", prefix, e.TerminationGracePeriodSeconds))
+	}
+	if e.MaxTerminationGracePeriodSeconds < e.TerminationGracePeriodSeconds {
+		errs = append(errs, fmt.Errorf("%s.maxTerminationGracePeriodSeconds (%d) must not be below terminationGracePeriodSeconds (%d)", prefix, e.MaxTerminationGracePeriodSeconds, e.TerminationGracePeriodSeconds))
+	}
 
 	if len(e.Sizes) == 0 {
 		errs = append(errs, fmt.Errorf("%s.sizes must name at least one size when cfunc is enabled", prefix))

@@ -165,6 +165,8 @@ data:
         imagePullSecret: {{ .imagePullSecret | quote }}
         allowCustomBuild: {{ .allowCustomBuild | default false }}
         maxPoolSize: {{ .maxPoolSize | default 10 }}
+        terminationGracePeriodSeconds: {{ .terminationGracePeriodSeconds | default 0 }}
+        maxTerminationGracePeriodSeconds: {{ .maxTerminationGracePeriodSeconds | default 360 }}
         defaultSize: {{ required "config.resources.cfunc.defaultSize is required when cfunc is enabled" .defaultSize | quote }}
         sizes:
           {{- toYaml .sizes | nindent 10 }}

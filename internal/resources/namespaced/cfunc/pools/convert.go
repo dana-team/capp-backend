@@ -27,11 +27,6 @@ const (
 
 	defaultPoolSize = 3
 
-	// Fission v1.27.0 stores an omitted terminationGracePeriod as 0 and then
-	// kills pods with no drain window, so the value is always written. 360 is
-	// what the Fission docs and CLI use.
-	defaultTerminationGracePeriodSeconds int64 = 360
-
 	// With no command the Fission builder runs "/build", which the official
 	// build images do not have; their script is "build" on the PATH. The
 	// Fission CLI writes the same default.
@@ -79,11 +74,11 @@ func ToK8s(req PoolRequest, existing *fissionv1.Environment, namespace string, c
 		env.Spec = *existing.Spec.DeepCopy()
 	}
 
-	// 0 is also what an Environment created outside this API holds when the
-	// field was left out, so it is treated as unset on update too.
-	if env.Spec.TerminationGracePeriod == 0 {
-		env.Spec.TerminationGracePeriod = defaultTerminationGracePeriodSeconds
+	gracePeriod, err := terminationGracePeriodToK8s(req, env.Spec.TerminationGracePeriod, catalog.cfg)
+	if err != nil {
+		return nil, err
 	}
+	env.Spec.TerminationGracePeriod = gracePeriod
 
 	flavor, ok := catalog.cfg.Flavors[req.Flavor]
 	if !ok {
@@ -129,6 +124,27 @@ func ToK8s(req PoolRequest, existing *fissionv1.Environment, namespace string, c
 	setBuilderPodSpec(env, catalog)
 
 	return env, nil
+}
+
+// terminationGracePeriodToK8s returns the request's value, else the stored
+// one, else the configured default. Fission stores 0 as unset, so a stored 0
+// gets the default. The stored value may exceed the max, so a GET response
+// can be sent back.
+func terminationGracePeriodToK8s(req PoolRequest, stored int64, cfg config.CfuncConfig) (int64, error) {
+	if req.TerminationGracePeriodSeconds == nil {
+		if stored > 0 {
+			return stored, nil
+		}
+		return cfg.TerminationGracePeriodSeconds, nil
+	}
+	seconds := *req.TerminationGracePeriodSeconds
+	if seconds < 0 {
+		return 0, fmt.Errorf("terminationGracePeriodSeconds must be 0 or greater, got %d", seconds)
+	}
+	if seconds > cfg.MaxTerminationGracePeriodSeconds && seconds != stored {
+		return 0, fmt.Errorf("terminationGracePeriodSeconds %d is above the maximum of %d", seconds, cfg.MaxTerminationGracePeriodSeconds)
+	}
+	return seconds, nil
 }
 
 // setRuntimePodSpec writes what the configuration adds to every pool pod into

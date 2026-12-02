@@ -347,6 +347,13 @@ type CfuncConfig struct {
 	// can hold. Default: 10.
 	MaxPoolSize int `mapstructure:"maxPoolSize"`
 
+	// TerminationGracePeriodSeconds is the default grace period of a pool's
+	// pods; 0 kills them at once. Default: 0.
+	TerminationGracePeriodSeconds int64 `mapstructure:"terminationGracePeriodSeconds"`
+
+	// MaxTerminationGracePeriodSeconds caps a request's value. Default: 360.
+	MaxTerminationGracePeriodSeconds int64 `mapstructure:"maxTerminationGracePeriodSeconds"`
+
 	// DefaultSize is the size used when a request names none.
 	DefaultSize string `mapstructure:"defaultSize"`
 
@@ -886,6 +893,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("resources.cfunc.registryPrefix", "ghcr.io/fission")
 	v.SetDefault("resources.cfunc.allowCustomBuild", false)
 	v.SetDefault("resources.cfunc.maxPoolSize", 10)
+	v.SetDefault("resources.cfunc.terminationGracePeriodSeconds", 0)
+	v.SetDefault("resources.cfunc.maxTerminationGracePeriodSeconds", 360)
 	v.SetDefault("resources.cfunc.fetcherResources.requests.cpu", "10m")
 	v.SetDefault("resources.cfunc.fetcherResources.requests.memory", "16Mi")
 	v.SetDefault("resources.cfunc.fetcherResources.limits.cpu", "200m")

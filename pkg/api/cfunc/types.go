@@ -54,6 +54,11 @@ type PoolRequest struct {
 	// It must not exceed the backend's resources.cfunc.maxPoolSize.
 	PoolSize *int `json:"poolSize,omitempty"`
 
+	// TerminationGracePeriodSeconds is how long a stopping pod may finish its
+	// calls; 0 kills it at once. Optional: create uses the configured
+	// default, update keeps the pool's value.
+	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
+
 	// Env is the list of environment variables set on every warm pod, so
 	// every function that runs in the pool sees them. Optional.
 	Env []EnvVar `json:"env,omitempty"`

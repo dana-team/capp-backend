@@ -34,7 +34,7 @@ func TestToK8s_MinimalRequest(t *testing.T) {
 	assert.Equal(t, "my-pool", env.Name)
 	assert.Equal(t, "default", env.Namespace)
 	assert.Equal(t, 3, env.Spec.Version)
-	assert.Equal(t, int64(360), env.Spec.TerminationGracePeriod)
+	assert.Equal(t, int64(60), env.Spec.TerminationGracePeriod, "the configured default")
 	assert.Equal(t, pyImage, env.Spec.Runtime.Image)
 	assert.Equal(t, prefix+"/python-builder:1.35.0", env.Spec.Builder.Image)
 	assert.Equal(t, "build", env.Spec.Builder.Command, "an empty command makes the Fission builder run /build, which fails")
@@ -365,13 +365,90 @@ func TestToK8s_ZeroGracePeriodIsTreatedAsUnset(t *testing.T) {
 	zero.Spec.TerminationGracePeriod = 0
 	updated, err := ToK8s(PoolRequest{Name: "py", Flavor: "python"}, zero, "ns1", testCatalog(t))
 	require.NoError(t, err)
-	assert.Equal(t, int64(360), updated.Spec.TerminationGracePeriod)
+	assert.Equal(t, int64(60), updated.Spec.TerminationGracePeriod, "the configured default")
 
 	custom := pythonEnv("py", "ns1")
 	custom.Spec.TerminationGracePeriod = 120
 	updated, err = ToK8s(PoolRequest{Name: "py", Flavor: "python"}, custom, "ns1", testCatalog(t))
 	require.NoError(t, err)
 	assert.Equal(t, int64(120), updated.Spec.TerminationGracePeriod, "a value set outside the API is kept")
+}
+
+func TestToK8s_TerminationGracePeriod(t *testing.T) {
+	seconds := func(v int64) *int64 { return &v }
+	catalog := testCatalog(t)
+
+	t.Run("a create takes the request's value", func(t *testing.T) {
+		req := minimalRequest()
+		req.TerminationGracePeriodSeconds = seconds(30)
+		env, err := ToK8s(req, nil, "default", catalog)
+		require.NoError(t, err)
+		assert.Equal(t, int64(30), env.Spec.TerminationGracePeriod)
+	})
+
+	t.Run("an update replaces the stored value", func(t *testing.T) {
+		existing := pythonEnv("py", "ns1")
+		updated, err := ToK8s(PoolRequest{Name: "py", Flavor: "python", TerminationGracePeriodSeconds: seconds(45)}, existing, "ns1", catalog)
+		require.NoError(t, err)
+		assert.Equal(t, int64(45), updated.Spec.TerminationGracePeriod)
+	})
+
+	t.Run("zero is allowed", func(t *testing.T) {
+		req := minimalRequest()
+		req.TerminationGracePeriodSeconds = seconds(0)
+		env, err := ToK8s(req, nil, "default", catalog)
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), env.Spec.TerminationGracePeriod)
+
+		existing := pythonEnv("py", "ns1")
+		updated, err := ToK8s(PoolRequest{Name: "py", Flavor: "python", TerminationGracePeriodSeconds: seconds(0)}, existing, "ns1", catalog)
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), updated.Spec.TerminationGracePeriod, "a request may set an existing pool to 0")
+	})
+
+	t.Run("a zero default is written", func(t *testing.T) {
+		cfg := testConfig()
+		cfg.TerminationGracePeriodSeconds = 0
+		env, err := ToK8s(minimalRequest(), nil, "default", catalogOf(t, cfg))
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), env.Spec.TerminationGracePeriod)
+	})
+
+	t.Run("the maximum is allowed", func(t *testing.T) {
+		req := minimalRequest()
+		req.TerminationGracePeriodSeconds = seconds(360)
+		_, err := ToK8s(req, nil, "default", catalog)
+		require.NoError(t, err)
+	})
+
+	for _, tc := range []struct {
+		name  string
+		value int64
+		want  string
+	}{
+		{"negative", -5, "terminationGracePeriodSeconds must be 0 or greater, got -5"},
+		{"above the maximum", 361, "terminationGracePeriodSeconds 361 is above the maximum of 360"},
+	} {
+		t.Run(tc.name+" is refused", func(t *testing.T) {
+			req := minimalRequest()
+			req.TerminationGracePeriodSeconds = seconds(tc.value)
+			_, err := ToK8s(req, nil, "default", catalog)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+
+	t.Run("a stored value above the maximum can be sent back", func(t *testing.T) {
+		existing := pythonEnv("py", "ns1")
+		existing.Spec.TerminationGracePeriod = 900
+		resp := FromK8s(existing, catalog)
+		updated, err := ToK8s(PoolRequest{Name: "py", Flavor: "python", TerminationGracePeriodSeconds: &resp.TerminationGracePeriodSeconds}, existing, "ns1", catalog)
+		require.NoError(t, err)
+		assert.Equal(t, int64(900), updated.Spec.TerminationGracePeriod)
+
+		_, err = ToK8s(PoolRequest{Name: "py", Flavor: "python", TerminationGracePeriodSeconds: seconds(901)}, existing, "ns1", catalog)
+		require.Error(t, err, "only the stored value may stay above the maximum")
+	})
 }
 
 func TestToK8s_UnrepresentableEnvVarsArePreserved(t *testing.T) {

@@ -9,10 +9,12 @@ import (
 
 func validCfuncConfig() CfuncConfig {
 	return CfuncConfig{
-		Enabled:        true,
-		RegistryPrefix: "registry.example/fission",
-		MaxPoolSize:    10,
-		DefaultSize:    "small",
+		Enabled:                          true,
+		RegistryPrefix:                   "registry.example/fission",
+		MaxPoolSize:                      10,
+		TerminationGracePeriodSeconds:    60,
+		MaxTerminationGracePeriodSeconds: 360,
+		DefaultSize:                      "small",
 		Sizes: map[string]ResourceSize{
 			"small": {
 				Requests: ResourceQuantities{CPU: "100m", Memory: "128Mi"},
@@ -46,6 +48,8 @@ func TestLoad_CfuncDefaults(t *testing.T) {
 	assert.Equal(t, "ghcr.io/fission", cfg.Resources.Cfunc.RegistryPrefix)
 	assert.False(t, cfg.Resources.Cfunc.AllowCustomBuild, "custom build images must be opt-in")
 	assert.Equal(t, 10, cfg.Resources.Cfunc.MaxPoolSize)
+	assert.Equal(t, int64(0), cfg.Resources.Cfunc.TerminationGracePeriodSeconds)
+	assert.Equal(t, int64(360), cfg.Resources.Cfunc.MaxTerminationGracePeriodSeconds)
 	assert.Empty(t, cfg.Resources.Cfunc.Flavors)
 	assert.Empty(t, cfg.Resources.Cfunc.Sizes)
 	assert.Equal(t, ResourceSize{
@@ -287,6 +291,16 @@ func TestValidate_Cfunc(t *testing.T) {
 			name:       "max pool size of zero",
 			mutate:     func(e *CfuncConfig) { e.MaxPoolSize = 0 },
 			errContain: "maxPoolSize must be 1 or greater, got 0",
+		},
+		{
+			name:       "negative grace period",
+			mutate:     func(e *CfuncConfig) { e.TerminationGracePeriodSeconds = -1 },
+			errContain: "terminationGracePeriodSeconds must be 0 or greater, got -1",
+		},
+		{
+			name:       "maximum grace period below the default",
+			mutate:     func(e *CfuncConfig) { e.MaxTerminationGracePeriodSeconds = 30 },
+			errContain: "maxTerminationGracePeriodSeconds (30) must not be below terminationGracePeriodSeconds (60)",
 		},
 		{
 			name:       "flavor image with a typo",
