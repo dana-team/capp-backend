@@ -561,6 +561,20 @@ The server exposes `POST /mcp` (Streamable HTTP transport) and `GET /healthz` (l
 | `configmaps` | `configmap_list`, `configmap_get`, `configmap_create`, `configmap_update`, `configmap_delete`, `configmap_bound` | Only ConfigMaps labeled `dana.io/capp-managed=true` are visible. `configmap_bound` lists the Capps that reference one (deletion is refused while any do) and which of them restart on update |
 | `secrets` | `secret_list`, `secret_get`, `secret_bound` | **Read-only.** Returns metadata only (name, type, labels, data key names) — secret values are never exposed. `secret_bound` lists the Capps that reference a Secret and which of them restart on update |
 | `drift` | `drift_revert`, `drift_accept`, `drift_adopt` | Resolve drift of a Capp, ConfigMap, Secret or namespace (`kind`) with the `generation` and `liveVersion` a get or list returned; `drift_adopt` records a namespace's objects that have no desired state. The update tools take `onDrift` (plus optional `liveVersion`/`generation`) for a drifted object. Values are never returned |
+| `sizes` | `capp_sizes` | The `small`/`medium`/`large` presets with the CPU and memory requests and limits each maps to |
+
+### Skills
+
+capp-mcp also serves RCS skills through the MCP [Skills extension](https://github.com/modelcontextprotocol/ext-skills) (`io.modelcontextprotocol/skills`): a client that supports it lists them with `skills/list` and reads each `skill://<name>/SKILL.md` as a resource. The skills guide an agent through the tools above:
+
+| Skill | Use |
+|---|---|
+| `capp-review` | Review an app's code, Dockerfile and config and report whether it can run as a Capp (port, statelessness, scale-to-zero, SIGTERM, secrets, arbitrary UID, sizing). Reports only, never edits |
+| `capp-deploy` | Deploy an image as a Capp, or change one, and wait until it is Ready |
+| `capp-troubleshoot` | Find why a Capp is not Ready from its conditions and revision history, and propose a fix or a rollback |
+| `capp-rollout` | Plan a staged rollout, watch it, and promote, abort, retry or roll back |
+
+The skills are compiled into the binary from `internal/mcpserver/skills/`; disable them with `Enabled["skills"] = false`.
 
 ### Docker & Helm
 
@@ -599,7 +613,7 @@ internal/
 ├── cluster/        # ClusterManager — multi-cluster routing and health checks
 ├── config/         # Config structs, Viper loading, and validation
 ├── desiredstate/   # Desired state records: projection, comparison, Secret encryption, MongoDB store
-├── mcpserver/      # capp-mcp: MCP tool sets (clusters, namespaces, capps, configmaps, secrets), auth middleware
+├── mcpserver/      # capp-mcp: MCP tool sets (clusters, namespaces, capps, configmaps, secrets, sizes), RCS skills, auth middleware
 ├── middleware/      # Gin middleware: auth, cluster resolution, CORS, logging, metrics, rate limiting
 ├── resources/      # Resource handler registry
 │   ├── cluster/
