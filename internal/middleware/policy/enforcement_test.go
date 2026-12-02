@@ -26,6 +26,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -453,6 +454,64 @@ func TestNewExecutionNamespace(t *testing.T) {
 	})
 	w := policyRequest(r, http.MethodGet, "/api/v1/clusters/c1/namespaces/team-a/secrets")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+}
+
+func TestNewLogsNamespace(t *testing.T) {
+	store, _ := policyStore(t, nil)
+	execution := clientfake.NewClientBuilder().WithScheme(testutil.TestScheme(t)).WithRESTMapper(policyExecutionMapper()).Build()
+	route := "/api/v1/clusters/:cluster/namespaces/:namespace/capps/:name/logs"
+	stale := func(c *gin.Context) {
+		// A key left by earlier middleware must not survive the policy step.
+		c.Set(string(middleware.PodStreamKey), "stale")
+		c.Set(string(middleware.PodLogsKey), "stale")
+	}
+
+	t.Run("bound to the authorized namespace", func(t *testing.T) {
+		pods := fake.NewClientset()
+		r := gin.New()
+		r.Use(stale)
+		r.Use(policyRouter(t, policyIdentity("alice"), policyManager(t, nil), requestpolicy.Target{Store: store, ExecutionClient: execution, Pods: pods}, zap.NewNop()).Handlers...)
+		r.GET(route, func(c *gin.Context) {
+			stream, ok := c.MustGet(string(middleware.PodStreamKey)).(cluster.PodStream)
+			require.True(t, ok)
+			w, err := stream.WatchPods(c.Request.Context(), "team-a", "")
+			require.NoError(t, err)
+			w.Stop()
+			_, err = stream.WatchPods(c.Request.Context(), "team-b", "")
+			require.True(t, k8serrors.IsForbidden(err), "got %v", err)
+
+			readLog, ok := c.MustGet(string(middleware.PodLogsKey)).(cluster.PodLogs)
+			require.True(t, ok)
+			_, err = readLog(c.Request.Context(), "team-b", "web", "app", 1, 1)
+			require.True(t, k8serrors.IsForbidden(err), "got %v", err)
+			c.Status(http.StatusOK)
+		})
+		// alice is a viewer of team-a: reading logs needs no more than a read.
+		w := policyRequest(r, http.MethodGet, "/api/v1/clusters/c1/namespaces/team-a/capps/web/logs")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	})
+
+	t.Run("no pod client", func(t *testing.T) {
+		r := gin.New()
+		r.Use(stale)
+		r.Use(policyRouter(t, policyIdentity("alice"), policyManager(t, nil), requestpolicy.Target{Store: store, ExecutionClient: execution}, zap.NewNop()).Handlers...)
+		r.GET(route, func(c *gin.Context) {
+			_, exists := c.Get(string(middleware.PodStreamKey))
+			require.False(t, exists)
+			_, exists = c.Get(string(middleware.PodLogsKey))
+			require.False(t, exists)
+			c.Status(http.StatusOK)
+		})
+		w := policyRequest(r, http.MethodGet, "/api/v1/clusters/c1/namespaces/team-a/capps/web/logs")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	})
+
+	t.Run("other namespace", func(t *testing.T) {
+		r := policyRouter(t, policyIdentity("alice"), policyManager(t, nil), requestpolicy.Target{Store: store, ExecutionClient: execution, Pods: fake.NewClientset()}, zap.NewNop())
+		r.GET(route, func(c *gin.Context) { t.Error("handler reached") })
+		w := policyRequest(r, http.MethodGet, "/api/v1/clusters/c1/namespaces/team-b/capps/web/logs")
+		requirePolicyError(t, w, apierrors.CodeForbidden, "POLICY_DENIED")
+	})
 }
 
 func policyStore(t *testing.T, change func(*corev1.ConfigMap, *corev1.Namespace)) (*authorization.Store, *fake.Clientset) {

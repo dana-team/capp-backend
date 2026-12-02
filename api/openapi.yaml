@@ -58,7 +58,7 @@ info:
     sharing assignments. Readiness does not certify reviewer permissions or adoption.
 
     In backend-policy mode, ordinary Capp/ConfigMap/Secret reads, names-only
-    lists and revision reads require viewer or editor. Reads include Secret
+    lists, revision reads and Capp/cfunc function logs require viewer or editor. Reads include Secret
     payloads without field redaction. Mutations, and rollback require editor. Migration requires
     editor at both endpoints, even for copy-only and same-cluster requests.
     Capp metrics APIs (`.../capps/{name}/metrics[/{metric}]`) are denied for every role.
@@ -3441,8 +3441,10 @@ paths:
         newest pod first, at most 20 pods. A pod whose log cannot be
         read at that moment is listed with no lines. Fission takes an idle pod away from
         the function and the log goes with the pod, so this shows recent runs
-        only. The log is read with the caller's own cluster credential. Denied
-        in backend-policy authorization mode.
+        only. In Kubernetes mode the log is read with the caller's own cluster
+        credential; in backend-policy mode it needs viewer or editor in the
+        namespace and is read with the backend credential, limited to that
+        namespace.
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
@@ -4445,9 +4447,10 @@ paths:
       tags: [capps]
       summary: Stream the logs of a Capp's pods
       description: |
-        Backend-policy mode denies this operation with 403 POLICY_DENIED,
-        because pods and logs are read with the caller's own cluster
-        credential. The behavior below applies to Kubernetes mode.
+        In Kubernetes mode pods are watched and logs read with the caller's
+        own cluster credential. In backend-policy mode the stream needs viewer
+        or editor in the namespace and uses the backend credential, limited
+        to that namespace.
 
         Answers a Server-Sent Events stream (`text/event-stream`) that
         follows the log of every pod of the Capp (label

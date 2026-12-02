@@ -18,6 +18,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/api/validation"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -41,13 +42,17 @@ const (
 
 const reasonPolicyUnavailable = "POLICY_UNAVAILABLE"
 
-// Target holds a cluster's observed policy and backend execution client.
-// The caller owns their lifecycle; neither may use end-user impersonation.
+// Target holds a cluster's observed policy and backend execution clients.
+// The caller owns their lifecycle; none may use end-user impersonation.
 type Target struct {
 	Store           *authorization.Store
 	ExecutionClient client.Client
-	OperatorUsers   []string
-	OperatorGroups  []string
+	// Pods watches pods and reads their logs for the log routes, which the
+	// controller-runtime ExecutionClient cannot. Requests get it bound to the
+	// authorized namespace. Nil leaves the log routes unsupported (501).
+	Pods           kubernetes.Interface
+	OperatorUsers  []string
+	OperatorGroups []string
 }
 
 type policyDecision struct {
@@ -81,6 +86,8 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 		c.Set(string(backendPolicyKey), true)
 		delete(c.Keys, string(middleware.K8sClientKey))
 		delete(c.Keys, string(middleware.AdminK8sClientKey))
+		delete(c.Keys, string(middleware.PodLogsKey))
+		delete(c.Keys, string(middleware.PodStreamKey))
 		delete(c.Keys, string(policyDecisionKey))
 		delete(c.Keys, string(policyDeniedKey))
 		delete(c.Keys, string(middleware.CredentialKey))
@@ -183,6 +190,10 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 					return
 				}
 				c.Set(string(middleware.K8sClientKey), client.NewNamespacedClient(target.ExecutionClient, namespace))
+				if target.Pods != nil {
+					c.Set(string(middleware.PodLogsKey), cluster.PodLogsIn(target.Pods, namespace))
+					c.Set(string(middleware.PodStreamKey), cluster.PodStreamIn(target.Pods, namespace))
+				}
 			}
 
 		case Discovery:

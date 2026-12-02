@@ -22,6 +22,14 @@ rules:
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "list", "watch", "create", "delete"]
+  # Capp and cfunc function logs, read for a caller only in the namespace the
+  # policy authorized.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
   - apiGroups: [""]
     resources: ["resourcequotas"]
     verbs: ["get", "create", "update"{{ if (dig "desiredState" "enabled" false .Values.config) }}, "delete"{{ end }}]

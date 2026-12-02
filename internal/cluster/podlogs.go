@@ -2,13 +2,16 @@ package cluster
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"sync"
 	"time"
 
 	"github.com/dana-team/capp-backend/internal/auth"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes"
 )
@@ -50,7 +53,24 @@ func typedClientFor(cluster *ClusterClient, cred auth.ClusterCredential) func() 
 // PodLogsFor returns a PodLogs that reads with the caller's credential, so
 // the cluster's own RBAC decides whose logs a caller can read.
 func PodLogsFor(cluster *ClusterClient, cred auth.ClusterCredential) PodLogs {
-	typed := typedClientFor(cluster, cred)
+	return podLogsWith(typedClientFor(cluster, cred))
+}
+
+// PodLogsIn returns a PodLogs that reads with clientset in namespace only and
+// refuses any other namespace. Backend-policy mode passes the backend's own
+// client, which can read every namespace, once the policy has authorized the
+// caller in this one.
+func PodLogsIn(clientset kubernetes.Interface, namespace string) PodLogs {
+	read := podLogsWith(fixedClient(clientset))
+	return func(ctx context.Context, ns, pod, container string, tailLines, limitBytes int64) (string, error) {
+		if ns != namespace {
+			return "", outsideNamespace(ns, namespace)
+		}
+		return read(ctx, ns, pod, container, tailLines, limitBytes)
+	}
+}
+
+func podLogsWith(typed func() (kubernetes.Interface, error)) PodLogs {
 	return func(ctx context.Context, namespace, pod, container string, tailLines, limitBytes int64) (string, error) {
 		clientset, err := typed()
 		if err != nil {
@@ -69,6 +89,42 @@ func PodLogsFor(cluster *ClusterClient, cred auth.ClusterCredential) PodLogs {
 // cluster's own RBAC decides whose pods and logs a caller can follow.
 func PodStreamFor(cluster *ClusterClient, cred auth.ClusterCredential) PodStream {
 	return podStream{typed: typedClientFor(cluster, cred)}
+}
+
+// PodStreamIn returns a PodStream that uses clientset in namespace only and
+// refuses any other namespace, like PodLogsIn.
+func PodStreamIn(clientset kubernetes.Interface, namespace string) PodStream {
+	return namespacedPodStream{inner: podStream{typed: fixedClient(clientset)}, namespace: namespace}
+}
+
+type namespacedPodStream struct {
+	inner     PodStream
+	namespace string
+}
+
+func (p namespacedPodStream) WatchPods(ctx context.Context, namespace, labelSelector string) (watch.Interface, error) {
+	if namespace != p.namespace {
+		return nil, outsideNamespace(namespace, p.namespace)
+	}
+	return p.inner.WatchPods(ctx, namespace, labelSelector)
+}
+
+func (p namespacedPodStream) FollowLog(ctx context.Context, namespace, pod, container string, start LogStart) (io.ReadCloser, error) {
+	if namespace != p.namespace {
+		return nil, outsideNamespace(namespace, p.namespace)
+	}
+	return p.inner.FollowLog(ctx, namespace, pod, container, start)
+}
+
+func fixedClient(clientset kubernetes.Interface) func() (kubernetes.Interface, error) {
+	return func() (kubernetes.Interface, error) { return clientset, nil }
+}
+
+// outsideNamespace is a Forbidden error, so handlers answer it like the
+// cluster refusing the read.
+func outsideNamespace(requested, bound string) error {
+	return k8serrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "",
+		fmt.Errorf("namespace %q is outside the request's namespace %q", requested, bound))
 }
 
 type podStream struct {
