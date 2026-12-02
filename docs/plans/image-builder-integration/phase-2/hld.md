@@ -43,7 +43,7 @@ The entire Capp spec is the desired-state unit, so tracking configuration is bac
 
 ## Failure and security boundaries
 
-The backend rejects an invalid image-source mode before writing the Capp. It never returns or logs Secret content. Registry, trust, credential, tag-selection, and manifest-resolution failures are reported by the operator and retain the previous derived image. Migration preserves a Secret reference but cannot make that Secret available or valid on the target cluster.
+The backend rejects an invalid image-source mode before writing the Capp. It never returns or logs Secret content. Registry, trust, credential, tag-selection, and manifest-resolution failures are reported by the operator and retain the previous derived image. Migration preserves the Secret reference and copies it only if backend-managed; otherwise the target operator reports a credential failure.
 
 ## Rollout stages
 
