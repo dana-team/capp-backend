@@ -113,7 +113,7 @@ func (CappToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "capp_create",
-		Description: "Create a new Capp. Set either size (small|medium|large) or customResources, not both.",
+		Description: "Create a new Capp. Set either size (small|medium|large) or customResources, not both. Set either image for static mode or imageUpdate for tracked mode; they are mutually exclusive. imageUpdate uses a same-namespace Secret name, never Secret data, and exactly one of tag or semver.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappCreateInput) (*mcp.CallToolResult, capps.CappResponse, error) {
 		c, err := be.Client(ctx)
 		if err != nil {
@@ -129,7 +129,7 @@ func (CappToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "capp_update",
-		Description: cappUpdateDescription,
+		Description: cappUpdateDescription + " image and imageUpdate are mutually exclusive; imageUpdate accepts a same-namespace Secret name and exactly one of tag or semver, never Secret data.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappUpdateInput) (*mcp.CallToolResult, capps.CappResponse, error) {
 		c, err := be.Client(ctx)
 		if err != nil {
