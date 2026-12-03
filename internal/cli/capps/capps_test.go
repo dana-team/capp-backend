@@ -549,3 +549,32 @@ func TestRollback_APIError(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, "NOT_FOUND", apiErr.Code)
 }
+
+func TestImageUpdateFromFlags(t *testing.T) {
+	tagged, err := imageUpdateFromFlags("registry.example/app", "pull-secret", "v1.2.3", "", "")
+	require.NoError(t, err)
+	require.NotNil(t, tagged)
+	assert.Equal(t, "v1.2.3", *tagged.Tag)
+	assert.Nil(t, tagged.Semver)
+
+	semver, err := imageUpdateFromFlags("registry.example/app", "pull-secret", "", ">=1.2.0", "v")
+	require.NoError(t, err)
+	require.NotNil(t, semver)
+	assert.Equal(t, ">=1.2.0", semver.Semver.Range)
+	assert.Equal(t, "v", semver.Semver.Prefix)
+}
+
+func TestImageUpdateFromFlagsRejectsInvalidSelectors(t *testing.T) {
+	for name, args := range map[string][5]string{
+		"missing repository":    {"", "pull-secret", "v1", "", ""},
+		"missing credentials":   {"registry.example/app", "", "v1", "", ""},
+		"both selectors":        {"registry.example/app", "pull-secret", "v1", ">=1", ""},
+		"missing selector":      {"registry.example/app", "pull-secret", "", "", ""},
+		"prefix without semver": {"registry.example/app", "pull-secret", "v1", "", "v"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := imageUpdateFromFlags(args[0], args[1], args[2], args[3], args[4])
+			assert.Error(t, err)
+		})
+	}
+}

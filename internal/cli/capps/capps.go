@@ -29,7 +29,7 @@ const (
 var tableCols = []output.Column[apitypes.CappResponse]{
 	{Header: "NAME", Value: func(c apitypes.CappResponse) string { return c.Name }},
 	{Header: "NAMESPACE", Value: func(c apitypes.CappResponse) string { return c.Namespace }},
-	{Header: "IMAGE", Value: func(c apitypes.CappResponse) string { return c.Image }},
+	{Header: "IMAGE", Value: imageSource},
 	{Header: "STATE", Value: func(c apitypes.CappResponse) string { return c.State }},
 	{Header: "METRIC", Value: func(c apitypes.CappResponse) string { return c.ScaleSpec.Metric }},
 	{Header: "AGE", Value: func(c apitypes.CappResponse) string { return utils.Age(c.CreatedAt) }},
@@ -40,10 +40,42 @@ var tableCols = []output.Column[apitypes.CappResponse]{
 		}
 		return c.Status.Rollout.Phase
 	}, Wide: true},
+	{Header: "SELECTED-TAG", Value: func(c apitypes.CappResponse) string {
+		if c.Status.ImageUpdate == nil {
+			return ""
+		}
+		return c.Status.ImageUpdate.SelectedTag
+	}, Wide: true},
+	{Header: "DIGEST", Value: func(c apitypes.CappResponse) string {
+		if c.Status.ImageUpdate == nil {
+			return ""
+		}
+		return c.Status.ImageUpdate.ResolvedDigest
+	}, Wide: true},
+	{Header: "IMAGE-RESOLUTION", Value: imageResolution, Wide: true},
 	{Header: "DRIFT", Value: driftState, Wide: true},
 	{Header: "RELOAD-ON-CHANGE", Value: func(c apitypes.CappResponse) string {
 		return fmt.Sprintf("%t", c.ReloadOnBoundResourceChange)
 	}, Wide: true},
+}
+
+func imageSource(c apitypes.CappResponse) string {
+	if c.ImageUpdate != nil {
+		return "tracked"
+	}
+	return c.Image
+}
+
+func imageResolution(c apitypes.CappResponse) string {
+	if c.Status.ImageUpdate == nil {
+		return ""
+	}
+	for _, condition := range c.Status.ImageUpdate.Conditions {
+		if condition.Type == "ImageUpdateResolved" {
+			return condition.Status + ":" + condition.Reason
+		}
+	}
+	return ""
 }
 
 // boundRow is one row of `get capps --bound-to`.
@@ -154,6 +186,11 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 		rolloutAutoRB     bool
 		rolloutDeadline   string
 		reloadOnChange    bool
+		repository        string
+		credentialsSecret string
+		tag               string
+		semver            string
+		semverPrefix      string
 	)
 
 	cmd := &cobra.Command{
@@ -172,8 +209,18 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 			if name == "" {
 				return fmt.Errorf("--name is required")
 			}
-			if image == "" {
+			if image == "" && repository == "" {
 				return fmt.Errorf("--image is required")
+			}
+			if image != "" && repository != "" {
+				return fmt.Errorf("--image and --repository are mutually exclusive")
+			}
+			imageUpdate, err := imageUpdateFromFlags(repository, credentialsSecret, tag, semver, semverPrefix)
+			if err != nil {
+				return err
+			}
+			if imageUpdate != nil {
+				image = ""
 			}
 
 			hasCustom := cmd.Flags().Changed("cpu-request") || cmd.Flags().Changed("cpu-limit") ||
@@ -210,6 +257,7 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 			req := apitypes.CappRequest{
 				Name:          name,
 				Image:         image,
+				ImageUpdate:   imageUpdate,
 				Size:          cappSize,
 				ScaleSpec:     scaleSpec,
 				State:         cappState,
@@ -248,6 +296,11 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 
 	cmd.Flags().StringVar(&name, "name", "", "Capp name (required)")
 	cmd.Flags().StringVar(&image, "image", "", "container image (required)")
+	cmd.Flags().StringVar(&repository, "repository", "", "tracked image repository (mutually exclusive with --image)")
+	cmd.Flags().StringVar(&credentialsSecret, "credentials-secret-ref", "", "same-namespace Secret name for tracked image registry discovery")
+	cmd.Flags().StringVar(&tag, "tag", "", "exact tracked image tag (mutually exclusive with --semver)")
+	cmd.Flags().StringVar(&semver, "semver", "", "tracked image SemVer range (mutually exclusive with --tag)")
+	cmd.Flags().StringVar(&semverPrefix, "semver-prefix", "", "prefix removed before evaluating tracked SemVer tags")
 	cmd.Flags().StringVar(&metric, "metric", "", "scale metric: concurrency|cpu|memory|rps")
 	cmd.Flags().StringVar(&cappState, "state", "", "state: enabled|disabled")
 	cmd.Flags().IntVar(&minReplicas, "min-replicas", 0, "minimum replica count (unset if not passed)")
@@ -293,6 +346,11 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 		rolloutDeadline   string
 		reloadOnChange    bool
 		onDrift           string
+		repository        string
+		credentialsSecret string
+		tag               string
+		semver            string
+		semverPrefix      string
 	)
 
 	cmd := &cobra.Command{
@@ -319,7 +377,6 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 			if cmd.Flags().Changed("size") && hasCustom {
 				return fmt.Errorf("--size and custom resource flags (--cpu-request, --cpu-limit, --memory-request, --memory-limit) are mutually exclusive")
 			}
-
 			getPath := fmt.Sprintf("/api/v1/clusters/%s/namespaces/%s/capps/%s", cluster, ns, cappName)
 			var current apitypes.CappResponse
 			if err := h.state.Client.Get(cmd.Context(), getPath, &current); err != nil {
@@ -335,6 +392,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 			req := apitypes.CappRequest{
 				Name:             cappName,
 				Image:            current.Image,
+				ImageUpdate:      current.ImageUpdate,
 				ScaleSpec:        current.ScaleSpec,
 				State:            current.State,
 				ContainerName:    current.ContainerName,
@@ -352,49 +410,26 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 				ReloadOnBoundResourceChange: current.ReloadOnBoundResourceChange,
 			}
 
-			if cmd.Flags().Changed("image") {
-				req.Image = image
+			if err := applyImageFlags(cmd, &req, imageFlagValues{
+				image: image, repository: repository, credentialsSecret: credentialsSecret,
+				tag: tag, semver: semver, semverPrefix: semverPrefix,
+			}); err != nil {
+				return err
 			}
-			if cmd.Flags().Changed("metric") {
-				req.ScaleSpec.Metric = metric
+			applyScalingFlags(cmd, &req, scalingFlagValues{
+				metric: metric, state: cappState, minReplicas: minReplicas,
+				maxReplicas: maxReplicas, scaleDelaySeconds: scaleDelaySeconds,
+			})
+			if err := applyContainerFlags(cmd, &req, containerFlagValues{
+				containerName: containerName, containerPort: containerPort,
+				envPairs: envPairs, reloadOnChange: reloadOnChange,
+			}); err != nil {
+				return err
 			}
-			if cmd.Flags().Changed("state") {
-				req.State = cappState
-			}
-			if cmd.Flags().Changed("min-replicas") {
-				req.ScaleSpec.MinReplicas = int32Ptr(minReplicas)
-			}
-			if cmd.Flags().Changed("max-replicas") {
-				req.ScaleSpec.MaxReplicas = int32Ptr(maxReplicas)
-			}
-			if cmd.Flags().Changed("scale-delay-seconds") {
-				req.ScaleSpec.ScaleDelaySeconds = int32Ptr(scaleDelaySeconds)
-			}
-			if cmd.Flags().Changed("container-name") {
-				req.ContainerName = containerName
-			}
-			if cmd.Flags().Changed(containerPortFlag) {
-				req.ContainerPort = &containerPort
-			}
-			if cmd.Flags().Changed(reloadOnChangeFlag) {
-				req.ReloadOnBoundResourceChange = reloadOnChange
-			}
-			if cmd.Flags().Changed("env") {
-				envVars, err := parseEnvPairs(envPairs)
-				if err != nil {
-					return err
-				}
-				req.Env = envVars
-			}
-
-			if cmd.Flags().Changed("size") {
-				req.Size = apitypes.CappSize(size)
-				req.CustomResources = nil
-			}
-			if hasCustom {
-				req.Size = ""
-				req.CustomResources = buildCustomResources(cpuRequest, cpuLimit, memoryRequest, memoryLimit)
-			}
+			applyResourceFlags(cmd, &req, resourceFlagValues{
+				size: size, cpuRequest: cpuRequest, cpuLimit: cpuLimit,
+				memoryRequest: memoryRequest, memoryLimit: memoryLimit,
+			})
 
 			if err := applyRouteFlags(cmd, &req, routeHostname, routeTLSEnabled, routeTimeoutSecs); err != nil {
 				return err
@@ -414,6 +449,11 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 	}
 
 	cmd.Flags().StringVar(&image, "image", "", "container image")
+	cmd.Flags().StringVar(&repository, "repository", "", "tracked image repository (mutually exclusive with --image)")
+	cmd.Flags().StringVar(&credentialsSecret, "credentials-secret-ref", "", "same-namespace Secret name for tracked image registry discovery")
+	cmd.Flags().StringVar(&tag, "tag", "", "exact tracked image tag (mutually exclusive with --semver)")
+	cmd.Flags().StringVar(&semver, "semver", "", "tracked image SemVer range (mutually exclusive with --tag)")
+	cmd.Flags().StringVar(&semverPrefix, "semver-prefix", "", "prefix removed before evaluating tracked SemVer tags")
 	cmd.Flags().StringVar(&metric, "metric", "", "scale metric: concurrency|cpu|memory|rps")
 	cmd.Flags().StringVar(&cappState, "state", "", "state: enabled|disabled")
 	cmd.Flags().IntVar(&minReplicas, "min-replicas", 0, "minimum replica count")
@@ -435,6 +475,101 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 	addOnDriftFlag(cmd, &onDrift)
 	parent.AddCommand(cmd)
 	cmd.ValidArgsFunction = h.completeCappNames
+}
+
+type imageFlagValues struct {
+	image, repository, credentialsSecret, tag, semver, semverPrefix string
+}
+
+func applyImageFlags(cmd *cobra.Command, req *apitypes.CappRequest, values imageFlagValues) error {
+	if cmd.Flags().Changed("image") {
+		req.Image = values.image
+		req.ImageUpdate = nil
+	}
+	imageUpdateFlagsChanged := cmd.Flags().Changed("repository") || cmd.Flags().Changed("credentials-secret-ref") ||
+		cmd.Flags().Changed("tag") || cmd.Flags().Changed("semver") || cmd.Flags().Changed("semver-prefix")
+	if imageUpdateFlagsChanged {
+		if cmd.Flags().Changed("image") && values.repository != "" {
+			return fmt.Errorf("--image and --repository are mutually exclusive")
+		}
+		imageUpdate, err := imageUpdateFromFlags(values.repository, values.credentialsSecret, values.tag, values.semver, values.semverPrefix)
+		if err != nil {
+			return err
+		}
+		req.ImageUpdate = imageUpdate
+		req.Image = ""
+	}
+	return nil
+}
+
+type scalingFlagValues struct {
+	metric, state                               string
+	minReplicas, maxReplicas, scaleDelaySeconds int
+}
+
+func applyScalingFlags(cmd *cobra.Command, req *apitypes.CappRequest, values scalingFlagValues) {
+	if cmd.Flags().Changed("metric") {
+		req.ScaleSpec.Metric = values.metric
+	}
+	if cmd.Flags().Changed("state") {
+		req.State = values.state
+	}
+	if cmd.Flags().Changed("min-replicas") {
+		req.ScaleSpec.MinReplicas = int32Ptr(values.minReplicas)
+	}
+	if cmd.Flags().Changed("max-replicas") {
+		req.ScaleSpec.MaxReplicas = int32Ptr(values.maxReplicas)
+	}
+	if cmd.Flags().Changed("scale-delay-seconds") {
+		req.ScaleSpec.ScaleDelaySeconds = int32Ptr(values.scaleDelaySeconds)
+	}
+}
+
+type containerFlagValues struct {
+	containerName  string
+	containerPort  int32
+	envPairs       []string
+	reloadOnChange bool
+}
+
+func applyContainerFlags(cmd *cobra.Command, req *apitypes.CappRequest, values containerFlagValues) error {
+	if cmd.Flags().Changed("container-name") {
+		req.ContainerName = values.containerName
+	}
+	if cmd.Flags().Changed(containerPortFlag) {
+		req.ContainerPort = &values.containerPort
+	}
+	if cmd.Flags().Changed(reloadOnChangeFlag) {
+		req.ReloadOnBoundResourceChange = values.reloadOnChange
+	}
+	if cmd.Flags().Changed("env") {
+		envVars, err := parseEnvPairs(values.envPairs)
+		if err != nil {
+			return err
+		}
+		req.Env = envVars
+	}
+	return nil
+}
+
+type resourceFlagValues struct {
+	size, cpuRequest, cpuLimit, memoryRequest, memoryLimit string
+}
+
+func applyResourceFlags(cmd *cobra.Command, req *apitypes.CappRequest, values resourceFlagValues) {
+	if cmd.Flags().Changed("size") {
+		req.Size = apitypes.CappSize(values.size)
+		req.CustomResources = nil
+	}
+	if hasCustomResourceFlags(cmd) {
+		req.Size = ""
+		req.CustomResources = buildCustomResources(values.cpuRequest, values.cpuLimit, values.memoryRequest, values.memoryLimit)
+	}
+}
+
+func hasCustomResourceFlags(cmd *cobra.Command) bool {
+	return cmd.Flags().Changed("cpu-request") || cmd.Flags().Changed("cpu-limit") ||
+		cmd.Flags().Changed("memory-request") || cmd.Flags().Changed("memory-limit")
 }
 
 func (h *handler) RegisterDeleteCommand(parent *cobra.Command) {
@@ -707,6 +842,34 @@ func buildCustomResources(cpuReq, cpuLim, memReq, memLim string) *apitypes.Resou
 		return nil
 	}
 	return spec
+}
+
+func imageUpdateFromFlags(repository, credentialsSecret, tag, semver, prefix string) (*apitypes.ImageUpdate, error) {
+	if repository == "" && credentialsSecret == "" && tag == "" && semver == "" && prefix == "" {
+		return nil, nil
+	}
+	if repository == "" {
+		return nil, fmt.Errorf("--repository is required for tracked image mode")
+	}
+	if credentialsSecret == "" {
+		return nil, fmt.Errorf("--credentials-secret-ref is required for tracked image mode")
+	}
+	if tag != "" && semver != "" {
+		return nil, fmt.Errorf("--tag and --semver are mutually exclusive")
+	}
+	if tag == "" && semver == "" {
+		return nil, fmt.Errorf("one of --tag or --semver is required for tracked image mode")
+	}
+	if prefix != "" && semver == "" {
+		return nil, fmt.Errorf("--semver-prefix requires --semver")
+	}
+	update := &apitypes.ImageUpdate{Repository: repository, CredentialsSecretRef: credentialsSecret}
+	if tag != "" {
+		update.Tag = &tag
+	} else {
+		update.Semver = &apitypes.ImageUpdateSemver{Range: semver, Prefix: prefix}
+	}
+	return update, nil
 }
 
 // int32Ptr returns a pointer to v converted to int32, for optional scale spec flags.

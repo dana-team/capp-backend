@@ -247,6 +247,9 @@ func Referenced(spec *cappv1alpha1.CappSpec) (secrets, configMaps []string) {
 	}
 	walkPodSpec(&spec.ConfigurationSpec.Template.Spec.PodSpec, add)
 	add(KindSecret, spec.LogSpec.PasswordSecret)
+	if spec.ImageUpdate != nil {
+		add(KindSecret, spec.ImageUpdate.CredentialsSecretRef.Name)
+	}
 	return secrets, configMaps
 }
 

@@ -19,40 +19,43 @@ import api "github.com/dana-team/capp-backend/pkg/api/capps"
 // The DTOs live in pkg/api/capps so clients can import them without this
 // package's dependencies; these aliases keep the handler code unchanged.
 type (
-	CappSize                 = api.CappSize
-	ResourceQuantities       = api.ResourceQuantities
-	ResourceSpec             = api.ResourceSpec
-	EnvVarSource             = api.EnvVarSource
-	KeySelector              = api.KeySelector
-	EnvVar                   = api.EnvVar
-	VolumeMount              = api.VolumeMount
-	RouteSpec                = api.RouteSpec
-	RolloutStage             = api.RolloutStage
-	RolloutStrategy          = api.RolloutStrategy
-	LogSpec                  = api.LogSpec
-	NFSVolume                = api.NFSVolume
-	SecretVolume             = api.SecretVolume
-	ConfigMapVolume          = api.ConfigMapVolume
-	ScaleSpec                = api.ScaleSpec
-	CappRequest              = api.CappRequest
-	ConditionResponse        = api.ConditionResponse
-	StateStatusResponse      = api.StateStatusResponse
-	RevisionTrafficResponse  = api.RevisionTrafficResponse
-	RolloutStatusResponse    = api.RolloutStatusResponse
-	CappStatusResponse       = api.CappStatusResponse
-	BareCappResponse         = api.BareCappResponse
-	CappResponse             = api.CappResponse
-	CappRevisionResponse     = api.CappRevisionResponse
-	Warning                  = api.Warning
-	DeleteResponse           = api.DeleteResponse
-	CappListResponse         = api.CappListResponse
-	CappRevisionListResponse = api.CappRevisionListResponse
-	RolloutActionRequest     = api.RolloutActionRequest
-	MigrateRequest           = api.MigrateRequest
-	MigrateResponse          = api.MigrateResponse
-	LogLine                  = api.LogLine
-	LogPodEvent              = api.LogPodEvent
-	LogNotice                = api.LogNotice
+	CappSize                  = api.CappSize
+	ResourceQuantities        = api.ResourceQuantities
+	ResourceSpec              = api.ResourceSpec
+	EnvVarSource              = api.EnvVarSource
+	KeySelector               = api.KeySelector
+	EnvVar                    = api.EnvVar
+	VolumeMount               = api.VolumeMount
+	RouteSpec                 = api.RouteSpec
+	RolloutStage              = api.RolloutStage
+	RolloutStrategy           = api.RolloutStrategy
+	LogSpec                   = api.LogSpec
+	NFSVolume                 = api.NFSVolume
+	SecretVolume              = api.SecretVolume
+	ConfigMapVolume           = api.ConfigMapVolume
+	ScaleSpec                 = api.ScaleSpec
+	ImageUpdate               = api.ImageUpdate
+	ImageUpdateSemver         = api.ImageUpdateSemver
+	CappRequest               = api.CappRequest
+	ConditionResponse         = api.ConditionResponse
+	StateStatusResponse       = api.StateStatusResponse
+	RevisionTrafficResponse   = api.RevisionTrafficResponse
+	RolloutStatusResponse     = api.RolloutStatusResponse
+	ImageUpdateStatusResponse = api.ImageUpdateStatusResponse
+	CappStatusResponse        = api.CappStatusResponse
+	BareCappResponse          = api.BareCappResponse
+	CappResponse              = api.CappResponse
+	CappRevisionResponse      = api.CappRevisionResponse
+	Warning                   = api.Warning
+	DeleteResponse            = api.DeleteResponse
+	CappListResponse          = api.CappListResponse
+	CappRevisionListResponse  = api.CappRevisionListResponse
+	RolloutActionRequest      = api.RolloutActionRequest
+	MigrateRequest            = api.MigrateRequest
+	MigrateResponse           = api.MigrateResponse
+	LogLine                   = api.LogLine
+	LogPodEvent               = api.LogPodEvent
+	LogNotice                 = api.LogNotice
 )
 
 const (

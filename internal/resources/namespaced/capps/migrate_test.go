@@ -292,6 +292,19 @@ func TestListBoundResources(t *testing.T) {
 		assert.Equal(t, "log-creds", d.secrets[0].Name)
 	})
 
+	t.Run("includes the image update credential Secret", func(t *testing.T) {
+		capp := makeCapp("app", "ns1")
+		capp.Spec.ImageUpdate = &cappv1alpha1.ImageUpdateSpec{
+			CredentialsSecretRef: cappv1alpha1.ImageUpdateSecretReference{Name: "registry-creds"},
+		}
+		k8sClient := testutil.FakeClient(t, managedSecret("registry-creds", "ns1", "v"))
+
+		d, err := listBoundResources(ctx, k8sClient, capp)
+		require.NoError(t, err)
+		require.Len(t, d.secrets, 1)
+		assert.Equal(t, "registry-creds", d.secrets[0].Name)
+	})
+
 	t.Run("a Capp bound to nothing carries nothing", func(t *testing.T) {
 		k8sClient := testutil.FakeClient(t, managedSecret("s", "ns1", "v"), managedConfigMap("cm", "ns1", "v"))
 

@@ -70,7 +70,8 @@ func TestConvertCoverage(t *testing.T) {
 	// Guard: every exported CappRequest field must be non-zero in the fixture.
 	// When a new field is added, this fails until the fixture populates it.
 	requireAllFieldsSet(t, req, map[string]bool{
-		"Size": true, // mutually exclusive with CustomResources
+		"Size":        true, // mutually exclusive with CustomResources
+		"ImageUpdate": true, // mutually exclusive with Image
 	})
 
 	capp, err := ToK8s(req, nil, "ns1", minimalSizes())
@@ -172,6 +173,7 @@ func TestCappSpecFieldsHandled(t *testing.T) {
 				"RouteSpec":         "",
 				"LogSpec":           "",
 				"VolumesSpec":       "",
+				"ImageUpdate":       "",
 			},
 		},
 		{
@@ -235,6 +237,20 @@ func TestCappSpecFieldsHandled(t *testing.T) {
 			typ:  reflect.TypeOf(cappv1alpha1.VolumesSpec{}),
 			handled: map[string]string{
 				"NFSVolumes": "",
+			},
+		},
+		{
+			name: "ImageUpdateSpec",
+			typ:  reflect.TypeOf(cappv1alpha1.ImageUpdateSpec{}),
+			handled: map[string]string{
+				"ContainerName": "", "Repository": "", "CredentialsSecretRef": "", "Tag": "", "Semver": "",
+			},
+		},
+		{
+			name: "ImageUpdateSemver",
+			typ:  reflect.TypeOf(cappv1alpha1.ImageUpdateSemver{}),
+			handled: map[string]string{
+				"Range": "", "Prefix": "",
 			},
 		},
 		{
