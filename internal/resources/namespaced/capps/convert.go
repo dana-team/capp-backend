@@ -6,6 +6,7 @@ package capps
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/dana-team/capp-backend/internal/config"
@@ -31,6 +32,11 @@ import (
 // resourceVersion is NOT set here; the update handler reads it from the
 // live object and sets it before calling Update.
 func ToK8s(req CappRequest, existing *cappv1alpha1.Capp, namespace string, sizes config.CappSizes) (*cappv1alpha1.Capp, error) {
+	imageUpdate, err := imageUpdateToK8s(req)
+	if err != nil {
+		return nil, err
+	}
+
 	capp := &cappv1alpha1.Capp{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: "rcs.dana.io/v1alpha1",
@@ -65,6 +71,7 @@ func ToK8s(req CappRequest, existing *cappv1alpha1.Capp, namespace string, sizes
 	setReloadOnBoundResourceChange(capp, req.ReloadOnBoundResourceChange)
 
 	capp.Spec.State = req.State
+	capp.Spec.ImageUpdate = imageUpdate
 
 	capp.Spec.ScaleSpec = cappv1alpha1.ScaleSpec{
 		Metric:            req.ScaleSpec.Metric,
@@ -404,6 +411,19 @@ func BareFromK8s(meta metav1.ObjectMeta, spec cappv1alpha1.CappSpec, sizes confi
 		},
 		State: spec.State,
 	}
+	if spec.ImageUpdate != nil {
+		resp.ImageUpdate = &ImageUpdate{
+			Repository:           spec.ImageUpdate.Repository,
+			CredentialsSecretRef: spec.ImageUpdate.CredentialsSecretRef.Name,
+			Tag:                  spec.ImageUpdate.Tag,
+		}
+		if spec.ImageUpdate.Semver != nil {
+			resp.ImageUpdate.Semver = &ImageUpdateSemver{
+				Range:  spec.ImageUpdate.Semver.Range,
+				Prefix: spec.ImageUpdate.Semver.Prefix,
+			}
+		}
+	}
 
 	resp.ReloadOnBoundResourceChange = meta.Annotations[consts.BoundResourceRolloutAnnotation] == consts.BoundResourceRolloutEnabled
 
@@ -502,27 +522,95 @@ func BareFromK8s(meta metav1.ObjectMeta, spec cappv1alpha1.CappSpec, sizes confi
 // buildStatus converts the Capp status for the UI. Only the Capp's own
 // conditions are returned; the embedded child statuses are deprecated.
 func buildStatus(capp *cappv1alpha1.Capp) CappStatusResponse {
-	conditions := make([]ConditionResponse, 0, len(capp.Status.Conditions))
-	for _, c := range capp.Status.Conditions {
-		conditions = append(conditions, ConditionResponse{
-			Type:               c.Type,
-			Status:             string(c.Status),
-			LastTransitionTime: c.LastTransitionTime.UTC().Format("2006-01-02T15:04:05Z"),
-			Reason:             c.Reason,
-			Message:            c.Message,
-		})
-	}
-
 	stateStatus := StateStatusResponse{State: capp.Status.StateStatus.State}
 	if !capp.Status.StateStatus.LastChange.IsZero() {
 		stateStatus.LastChange = capp.Status.StateStatus.LastChange.UTC().Format("2006-01-02T15:04:05Z")
 	}
 
-	return CappStatusResponse{
-		Conditions:  conditions,
+	status := CappStatusResponse{
+		Conditions:  conditionsFromK8s(capp.Status.Conditions),
 		StateStatus: stateStatus,
 		Rollout:     rolloutStatusFromK8s(capp.Status.Rollout),
 	}
+	if imageUpdate := capp.Status.ImageUpdate; imageUpdate != nil {
+		status.ImageUpdate = &ImageUpdateStatusResponse{
+			SelectedTag:                   imageUpdate.SelectedTag,
+			ResolvedDigest:                imageUpdate.ResolvedDigest,
+			ObservedSecretResourceVersion: imageUpdate.ObservedSecretResourceVersion,
+			Conditions:                    conditionsFromK8s(imageUpdate.Conditions),
+		}
+		if imageUpdate.LastObservedTime != nil {
+			status.ImageUpdate.LastObservedTime = imageUpdate.LastObservedTime.UTC().Format("2006-01-02T15:04:05Z")
+		}
+	}
+	return status
+}
+
+func conditionsFromK8s(conditions []metav1.Condition) []ConditionResponse {
+	result := make([]ConditionResponse, 0, len(conditions))
+	for _, condition := range conditions {
+		result = append(result, ConditionResponse{
+			Type:               condition.Type,
+			Status:             string(condition.Status),
+			LastTransitionTime: condition.LastTransitionTime.UTC().Format("2006-01-02T15:04:05Z"),
+			Reason:             condition.Reason,
+			Message:            condition.Message,
+		})
+	}
+	return result
+}
+
+func imageUpdateToK8s(req CappRequest) (*cappv1alpha1.ImageUpdateSpec, error) {
+	if req.ImageUpdate == nil {
+		if req.Image == "" {
+			return nil, fmt.Errorf("image is required when imageUpdate is omitted")
+		}
+		return nil, nil
+	}
+	if req.Image != "" {
+		return nil, fmt.Errorf("image must be omitted when imageUpdate is set")
+	}
+	if req.ContainerName == "" {
+		return nil, fmt.Errorf("containerName is required when imageUpdate is set")
+	}
+
+	imageUpdate := req.ImageUpdate
+	if imageUpdate.Repository == "" {
+		return nil, fmt.Errorf("imageUpdate.repository is required")
+	}
+	if strings.Contains(imageUpdate.Repository, "@") || strings.LastIndex(imageUpdate.Repository, ":") > strings.LastIndex(imageUpdate.Repository, "/") {
+		return nil, fmt.Errorf("imageUpdate.repository must not include a tag or digest")
+	}
+	if errs := validation.IsDNS1123Subdomain(imageUpdate.CredentialsSecretRef); len(errs) > 0 {
+		return nil, fmt.Errorf("imageUpdate.credentialsSecretRef: invalid secret name %q: %s", imageUpdate.CredentialsSecretRef, errs[0])
+	}
+	if imageUpdate.Tag == nil && imageUpdate.Semver == nil {
+		return nil, fmt.Errorf("imageUpdate: exactly one of tag or semver is required")
+	}
+	if imageUpdate.Tag != nil && imageUpdate.Semver != nil {
+		return nil, fmt.Errorf("imageUpdate: tag and semver are mutually exclusive")
+	}
+
+	result := &cappv1alpha1.ImageUpdateSpec{
+		ContainerName:        req.ContainerName,
+		Repository:           imageUpdate.Repository,
+		CredentialsSecretRef: cappv1alpha1.ImageUpdateSecretReference{Name: imageUpdate.CredentialsSecretRef},
+	}
+	if imageUpdate.Tag != nil {
+		if *imageUpdate.Tag == "" {
+			return nil, fmt.Errorf("imageUpdate.tag must not be empty")
+		}
+		result.Tag = imageUpdate.Tag
+		return result, nil
+	}
+	if imageUpdate.Semver.Range == "" {
+		return nil, fmt.Errorf("imageUpdate.semver.range is required")
+	}
+	result.Semver = &cappv1alpha1.ImageUpdateSemver{
+		Range:  imageUpdate.Semver.Range,
+		Prefix: imageUpdate.Semver.Prefix,
+	}
+	return result, nil
 }
 
 // setReloadOnBoundResourceChange sets or removes the opt-in annotation that

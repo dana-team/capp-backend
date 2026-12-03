@@ -49,6 +49,18 @@ func (e *trackedEngine) create() {
 	require.Equal(e.t, http.StatusCreated, w.Code, w.Body.String())
 }
 
+func trackedImageRequest(tag string) CappRequest {
+	return CappRequest{
+		Name:          "app",
+		ContainerName: "app",
+		ImageUpdate: &ImageUpdate{
+			Repository:           "registry.example.com/team/app",
+			CredentialsSecretRef: "registry-credentials",
+			Tag:                  ptr.To(tag),
+		},
+	}
+}
+
 func (e *trackedEngine) live() *cappv1alpha1.Capp {
 	e.t.Helper()
 	capp := &cappv1alpha1.Capp{}
@@ -96,6 +108,28 @@ func TestTrackedCappUpdateAsksAboutDrift(t *testing.T) {
 		assert.Equal(t, wantArgs, liveContainer(live).Args, onDrift)
 		assert.Equal(t, drift.StateInSync, trackingtest.Drift(t, e.Get(trackedItem)).State)
 	}
+}
+
+func TestTrackedCappDesiredStatePreservesIntentWithoutObservation(t *testing.T) {
+	e := newTrackedEngine(t, nil)
+	w := e.PostJSON(trackedList, trackedImageRequest("stable"))
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+	record, err := e.store.Get(t.Context(), desiredstate.Ref{Cluster: "c1", Kind: desiredstate.KindCapp, Namespace: "team-a", Name: "app"})
+	require.NoError(t, err)
+	assert.Contains(t, record.Desired.JSON, `"imageUpdate"`)
+	assert.NotContains(t, record.Desired.JSON, `"selectedTag"`)
+
+	e.edit(func(c *cappv1alpha1.Capp) {
+		c.Status.ImageUpdate = &cappv1alpha1.ImageUpdateStatus{SelectedTag: "stable", ResolvedDigest: "sha256:observed"}
+	})
+	w = e.PutJSON(trackedItem, trackedImageRequest("latest"))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	record, err = e.store.Get(t.Context(), desiredstate.Ref{Cluster: "c1", Kind: desiredstate.KindCapp, Namespace: "team-a", Name: "app"})
+	require.NoError(t, err)
+	assert.Contains(t, record.Desired.JSON, `"tag":"latest"`)
+	assert.NotContains(t, record.Desired.JSON, `"resolvedDigest"`)
 }
 
 func TestTrackedCappListReportsDrift(t *testing.T) {

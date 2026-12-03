@@ -164,6 +164,29 @@ func TestCreate_BadJSON(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
+func TestCreate_InvalidImageModeDoesNotWrite(t *testing.T) {
+	tag := "stable"
+	req := CappRequest{
+		Name:          "new-app",
+		Image:         "nginx:latest",
+		ContainerName: "web",
+		ImageUpdate: &ImageUpdate{
+			Repository:           "ghcr.io/example/new-app",
+			CredentialsSecretRef: "registry-credentials",
+			Tag:                  &tag,
+		},
+	}
+
+	k8sClient := testutil.FakeClient(t)
+	e := testutil.NewEngineHelper(t, k8sClient, mustHandler(t, nil, makeSizes()))
+	w := e.PostJSON("/namespaces/ns1/capps", req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	var capps cappv1alpha1.CappList
+	require.NoError(t, k8sClient.List(context.Background(), &capps, client.InNamespace("ns1")))
+	assert.Empty(t, capps.Items)
+}
+
 // -- Update tests --
 
 func TestUpdate_Success(t *testing.T) {
@@ -182,6 +205,28 @@ func TestUpdate_BadJSON(t *testing.T) {
 	w := engine(t, makeCapp("app1", "ns1")).Put("/namespaces/ns1/capps/app1",
 		bytes.NewBufferString("{bad"))
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestUpdate_InvalidImageModeDoesNotWrite(t *testing.T) {
+	tag := "stable"
+	existing := makeCapp("app1", "ns1")
+	existing.Spec.ConfigurationSpec.Template.Spec.Containers = []corev1.Container{{Image: "nginx:1"}}
+	k8sClient := testutil.FakeClient(t, existing)
+	e := testutil.NewEngineHelper(t, k8sClient, mustHandler(t, nil, makeSizes()))
+	w := e.PutJSON("/namespaces/ns1/capps/app1", CappRequest{
+		Name:          "app1",
+		Image:         "nginx:latest",
+		ContainerName: "web",
+		ImageUpdate: &ImageUpdate{
+			Repository:           "ghcr.io/example/app1",
+			CredentialsSecretRef: "registry-credentials",
+			Tag:                  &tag,
+		},
+	})
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	updated, err := getCapp(t, k8sClient)
+	require.NoError(t, err)
+	assert.Equal(t, "nginx:1", updated.Spec.ConfigurationSpec.Template.Spec.Containers[0].Image)
 }
 
 func TestUpdate_PreservesMetadata(t *testing.T) {

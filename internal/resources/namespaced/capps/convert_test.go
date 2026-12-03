@@ -161,6 +161,95 @@ func TestToK8s_ExistingPreservedOnUpdate(t *testing.T) {
 	assert.Equal(t, resource.MustParse("500m"), updated.Spec.ConfigurationSpec.Template.Spec.Containers[0].Resources.Limits["cpu"])
 }
 
+func TestToK8s_ImageUpdate(t *testing.T) {
+	tag := "stable"
+	req := CappRequest{
+		Name:          "my-app",
+		ContainerName: "web",
+		ImageUpdate: &ImageUpdate{
+			Repository:           "ghcr.io/example/my-app",
+			CredentialsSecretRef: "registry-credentials",
+			Tag:                  &tag,
+		},
+	}
+
+	capp, err := ToK8s(req, nil, "ns1", minimalSizes())
+	require.NoError(t, err)
+	assert.Empty(t, capp.Spec.ConfigurationSpec.Template.Spec.Containers[0].Image)
+	require.NotNil(t, capp.Spec.ImageUpdate)
+	assert.Equal(t, req.ContainerName, capp.Spec.ImageUpdate.ContainerName)
+	assert.Equal(t, req.ImageUpdate.Repository, capp.Spec.ImageUpdate.Repository)
+	assert.Equal(t, req.ImageUpdate.CredentialsSecretRef, capp.Spec.ImageUpdate.CredentialsSecretRef.Name)
+	assert.Equal(t, req.ImageUpdate.Tag, capp.Spec.ImageUpdate.Tag)
+
+	resp := FromK8s(capp, minimalSizes())
+	assert.Equal(t, req.ImageUpdate, resp.ImageUpdate)
+}
+
+func TestToK8s_ImageUpdateSemver(t *testing.T) {
+	req := CappRequest{
+		Name:          "my-app",
+		ContainerName: "web",
+		ImageUpdate: &ImageUpdate{
+			Repository:           "ghcr.io/example/my-app",
+			CredentialsSecretRef: "registry-credentials",
+			Semver:               &ImageUpdateSemver{Range: ">=1.0.0 <2.0.0", Prefix: "v"},
+		},
+	}
+
+	capp, err := ToK8s(req, nil, "ns1", minimalSizes())
+	require.NoError(t, err)
+	require.NotNil(t, capp.Spec.ImageUpdate)
+	require.NotNil(t, capp.Spec.ImageUpdate.Semver)
+	assert.Equal(t, req.ImageUpdate.Semver.Range, capp.Spec.ImageUpdate.Semver.Range)
+	assert.Equal(t, req.ImageUpdate.Semver.Prefix, capp.Spec.ImageUpdate.Semver.Prefix)
+	assert.Nil(t, capp.Spec.ImageUpdate.Tag)
+
+	assert.Equal(t, req.ImageUpdate, FromK8s(capp, minimalSizes()).ImageUpdate)
+}
+
+func TestToK8s_ImageUpdateValidation(t *testing.T) {
+	tag := "stable"
+	cases := []struct {
+		name string
+		req  CappRequest
+	}{
+		{name: "static image is required", req: CappRequest{Name: "my-app"}},
+		{
+			name: "tracked image cannot also be static",
+			req: CappRequest{Name: "my-app", Image: "nginx", ContainerName: "web", ImageUpdate: &ImageUpdate{
+				Repository: "ghcr.io/example/my-app", CredentialsSecretRef: "registry-credentials", Tag: &tag,
+			}},
+		},
+		{
+			name: "tracked image requires a container name",
+			req: CappRequest{Name: "my-app", ImageUpdate: &ImageUpdate{
+				Repository: "ghcr.io/example/my-app", CredentialsSecretRef: "registry-credentials", Tag: &tag,
+			}},
+		},
+		{
+			name: "tracked image requires one selector",
+			req: CappRequest{Name: "my-app", ContainerName: "web", ImageUpdate: &ImageUpdate{
+				Repository: "ghcr.io/example/my-app", CredentialsSecretRef: "registry-credentials",
+			}},
+		},
+		{
+			name: "tracked image rejects both selectors",
+			req: CappRequest{Name: "my-app", ContainerName: "web", ImageUpdate: &ImageUpdate{
+				Repository: "ghcr.io/example/my-app", CredentialsSecretRef: "registry-credentials", Tag: &tag,
+				Semver: &ImageUpdateSemver{Range: ">=1.0.0"},
+			}},
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ToK8s(tt.req, nil, "ns1", minimalSizes())
+			require.Error(t, err)
+		})
+	}
+}
+
 // -- FromK8s tests --
 
 func TestEnvVars_UnrepresentableSourceSurvivesAnUpdate(t *testing.T) {
@@ -859,6 +948,30 @@ func TestFromK8s_StatusOnlyCappConditions(t *testing.T) {
 		Message:            "ContainerMissing: image not found",
 	}, resp.Status.Conditions[0])
 	assert.Equal(t, "ServingReady", resp.Status.Conditions[1].Type)
+}
+
+func TestFromK8s_ImageUpdateStatus(t *testing.T) {
+	capp := minimalCapp()
+	observed := metav1.NewTime(time.Date(2026, time.December, 3, 10, 0, 0, 0, time.UTC))
+	capp.Status.ImageUpdate = &cappv1alpha1.ImageUpdateStatus{
+		ObservedSource:                "ghcr.io/example/my-app",
+		SelectedTag:                   "v1.2.3",
+		ResolvedDigest:                "sha256:0123456789abcdef",
+		LastObservedTime:              &observed,
+		ObservedSecretResourceVersion: "12345",
+		Conditions: []metav1.Condition{{
+			Type: "ImageUpdateResolved", Status: metav1.ConditionTrue, Reason: "Resolved",
+		}},
+	}
+
+	resp := FromK8s(capp, minimalSizes())
+	require.NotNil(t, resp.Status.ImageUpdate)
+	assert.Equal(t, "v1.2.3", resp.Status.ImageUpdate.SelectedTag)
+	assert.Equal(t, "sha256:0123456789abcdef", resp.Status.ImageUpdate.ResolvedDigest)
+	assert.Equal(t, "2026-12-03T10:00:00Z", resp.Status.ImageUpdate.LastObservedTime)
+	assert.Equal(t, "12345", resp.Status.ImageUpdate.ObservedSecretResourceVersion)
+	require.Len(t, resp.Status.ImageUpdate.Conditions, 1)
+	assert.Equal(t, "ImageUpdateResolved", resp.Status.ImageUpdate.Conditions[0].Type)
 }
 
 // pct returns a pointer to a stage percent, where 0 is a meaningful value.

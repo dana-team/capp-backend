@@ -133,11 +133,16 @@ type CappRequest struct {
 	// State is enabled or disabled. Default: enabled.
 	State string `json:"state,omitempty"`
 
-	// Image is the container image reference. Required.
-	Image string `json:"image" binding:"required"`
+	// Image is the static container image reference. It is required when
+	// ImageUpdate is omitted and must be omitted when ImageUpdate is set.
+	Image string `json:"image,omitempty"`
 
 	// ContainerName is the optional container name.
 	ContainerName string `json:"containerName,omitempty"`
+
+	// ImageUpdate configures registry tracking for ContainerName. It is mutually
+	// exclusive with Image.
+	ImageUpdate *ImageUpdate `json:"imageUpdate,omitempty"`
 
 	// ContainerPort is the port the container listens on; Knative routes
 	// traffic to it and sets the PORT env var. Optional, defaults to 8080.
@@ -184,6 +189,31 @@ type CappRequest struct {
 	// rcs.dana.io/rollout-on-bound-resource-change annotation. Optional;
 	// omitting it on update turns it off.
 	ReloadOnBoundResourceChange bool `json:"reloadOnBoundResourceChange,omitempty"`
+}
+
+// ImageUpdate configures registry tracking for one container image.
+type ImageUpdate struct {
+	// Repository is the registry repository without a tag or digest.
+	Repository string `json:"repository"`
+
+	// CredentialsSecretRef is the same-namespace Secret name used for registry discovery.
+	CredentialsSecretRef string `json:"credentialsSecretRef"`
+
+	// Tag is an exact registry tag. Exactly one of Tag or Semver is required.
+	Tag *string `json:"tag,omitempty"`
+
+	// Semver selects the highest registry tag matching its range. Exactly one of
+	// Tag or Semver is required.
+	Semver *ImageUpdateSemver `json:"semver,omitempty"`
+}
+
+// ImageUpdateSemver configures SemVer tag selection.
+type ImageUpdateSemver struct {
+	// Range is a SemVer constraint.
+	Range string `json:"range"`
+
+	// Prefix is removed before evaluating candidate SemVer tags.
+	Prefix string `json:"prefix,omitempty"`
 }
 
 // ── Response types ────────────────────────────────────────────────────────────
@@ -234,6 +264,18 @@ type CappStatusResponse struct {
 
 	// Rollout is the state of the staged rollout. Nil when the operator reports none.
 	Rollout *RolloutStatusResponse `json:"rollout,omitempty"`
+
+	// ImageUpdate is the operator's registry observation for a tracked image.
+	ImageUpdate *ImageUpdateStatusResponse `json:"imageUpdate,omitempty"`
+}
+
+// ImageUpdateStatusResponse is the non-sensitive image-tracking observation.
+type ImageUpdateStatusResponse struct {
+	SelectedTag                   string              `json:"selectedTag,omitempty"`
+	ResolvedDigest                string              `json:"resolvedDigest,omitempty"`
+	LastObservedTime              string              `json:"lastObservedTime,omitempty"`
+	ObservedSecretResourceVersion string              `json:"observedSecretResourceVersion,omitempty"`
+	Conditions                    []ConditionResponse `json:"conditions,omitempty"`
 }
 
 // BareCappResponse contains the basic info of a Capp, without the status
@@ -250,6 +292,7 @@ type BareCappResponse struct {
 	State         string        `json:"state,omitempty"`
 	Image         string        `json:"image,omitempty"`
 	ContainerName string        `json:"containerName,omitempty"`
+	ImageUpdate   *ImageUpdate  `json:"imageUpdate,omitempty"`
 	ContainerPort *int32        `json:"containerPort,omitempty"`
 	Size          CappSize      `json:"size,omitempty"`
 	Resources     *ResourceSpec `json:"resources,omitempty"`

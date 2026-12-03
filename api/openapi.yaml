@@ -1557,7 +1557,7 @@ components:
 
     CappRequest:
       type: object
-      required: [name, image]
+      required: [name]
       properties:
         name:
           type: string
@@ -1570,10 +1570,13 @@ components:
           example: enabled
         image:
           type: string
+          description: Static image reference. Required when imageUpdate is omitted; must be omitted when imageUpdate is set.
           example: ghcr.io/example/my-app:v1.2.3
         containerName:
           type: string
           example: my-app
+        imageUpdate:
+          $ref: '#/components/schemas/ImageUpdate'
         containerPort:
           type: integer
           format: int32
@@ -1688,6 +1691,65 @@ components:
           $ref: '#/components/schemas/StateStatusResponse'
         rollout:
           $ref: '#/components/schemas/RolloutStatusResponse'
+        imageUpdate:
+          $ref: '#/components/schemas/ImageUpdateStatusResponse'
+
+    ImageUpdate:
+      type: object
+      required: [repository, credentialsSecretRef]
+      description: |
+        Registry tracking configuration for containerName. It is mutually exclusive
+        with image and has exactly one selector: tag or semver.
+      properties:
+        repository:
+          type: string
+          description: Registry repository without a tag or digest.
+          example: ghcr.io/example/my-app
+        credentialsSecretRef:
+          type: string
+          description: Same-namespace Secret name used only for registry discovery.
+          example: registry-credentials
+        tag:
+          type: string
+          description: Exact registry tag. Mutually exclusive with semver.
+          example: stable
+        semver:
+          $ref: '#/components/schemas/ImageUpdateSemver'
+
+    ImageUpdateSemver:
+      type: object
+      required: [range]
+      properties:
+        range:
+          type: string
+          description: SemVer constraint used to select the highest matching tag.
+          example: '>=1.0.0 <2.0.0'
+        prefix:
+          type: string
+          description: Literal prefix removed before SemVer evaluation.
+          example: v
+
+    ImageUpdateStatusResponse:
+      type: object
+      readOnly: true
+      description: Non-sensitive registry observation reported by the operator.
+      properties:
+        selectedTag:
+          type: string
+          example: v1.2.3
+        resolvedDigest:
+          type: string
+          example: sha256:0123456789abcdef
+        lastObservedTime:
+          type: string
+          format: date-time
+        observedSecretResourceVersion:
+          type: string
+          example: '12345'
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConditionResponse'
 
     BareCappResponse:
       type: object
@@ -1729,6 +1791,8 @@ components:
         containerName:
           type: string
           example: my-app
+        imageUpdate:
+          $ref: '#/components/schemas/ImageUpdate'
         containerPort:
           type: integer
           format: int32
