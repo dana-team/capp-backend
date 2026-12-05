@@ -24,6 +24,38 @@ type Administration struct {
 	policyNamespace               string
 	protectedNamespaces           []string
 	restrictedBindingNamePrefixes []string
+	// robots enables best-effort robot cleanup on namespace delete.
+	robots bool
+}
+
+// EnableRobotCleanup makes namespace delete also delete the namespace's robots
+// (authorization.robots.enabled). It must be called before serving requests.
+func (a *Administration) EnableRobotCleanup() { a.robots = true }
+
+// deleteRobots deletes the robots of a namespace on this cluster, orphans of an
+// earlier namespace instance included. It returns how many it deleted. A robot
+// it misses grants nothing (its namespace UID no longer matches) and is listed
+// as orphaned, so a failure here is logged, not returned to the caller.
+func (a *Administration) deleteRobots(ctx context.Context, namespace string) (int, error) {
+	var secrets corev1.SecretList
+	if err := a.policyClient.List(ctx, &secrets, client.InNamespace(a.policyNamespace), client.MatchingLabelsSelector{Selector: authorization.RobotSelector()}); err != nil {
+		return 0, err
+	}
+	deleted := 0
+	var errs []error
+	for i := range secrets.Items {
+		secret := &secrets.Items[i]
+		robot, _, ok := authorization.ParseRobot(secret)
+		if !ok || robot.Cluster != a.clusterName || robot.Namespace != namespace {
+			continue
+		}
+		if err := a.policyClient.Delete(ctx, secret, client.Preconditions{UID: &secret.UID}); err != nil && !k8serrors.IsNotFound(err) {
+			errs = append(errs, err)
+			continue
+		}
+		deleted++
+	}
+	return deleted, errors.Join(errs...)
 }
 
 // NewAdministration prepares namespace administration without storage I/O.

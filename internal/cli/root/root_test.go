@@ -94,6 +94,8 @@ func TestNewTokenOverrides(t *testing.T) {
 		{name: "environment overrides active context", envToken: "env-token", want: "env-token"},
 		{name: "flag overrides environment and named context", contextName: "expired", flagToken: "flag-token", envToken: "env-token", want: "flag-token"},
 		{name: "environment overrides named context", contextName: "expired", envToken: "env-token", want: "env-token"},
+		// A robot token is opaque, not a JWT: it must be sent as is, without login or expiry checks.
+		{name: "robot token from environment", envToken: "capp_rbt_aaaaaaaaaaaaaaaaaaaaaaaaaa_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", want: "capp_rbt_aaaaaaaaaaaaaaaaaaaaaaaaaa_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
