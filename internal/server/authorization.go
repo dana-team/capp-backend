@@ -31,6 +31,9 @@ type authorizationRuntime struct {
 	cancel         context.CancelFunc
 	done           chan struct{}
 	reconcilers    []*authorization.Reconciler
+	// robots is nil unless authorization.robots.enabled. One store watches the
+	// robot Secrets of every policy namespace; each replica runs its own.
+	robots *authorization.RobotStore
 }
 
 func newAuthorization(cfg *config.Config, mgr cluster.ClusterManager, originConfig *rest.Config) (_ *authorizationRuntime, err error) {
@@ -98,6 +101,17 @@ func newAuthorization(cfg *config.Config, mgr cluster.ClusterManager, originConf
 		a.targets[target.Name] = policy.Target{Store: store, ExecutionClient: system.Resources, Pods: system.Kubernetes, OperatorUsers: target.Authorization.OperatorUsers, OperatorGroups: target.Authorization.OperatorGroups}
 		a.workers = append(a.workers, store.Run, reconciler.Run)
 	}
+	if cfg.Authorization.Robots.Enabled {
+		policyNamespaceOf := make(map[string]string, len(cfg.Clusters))
+		for _, target := range cfg.Clusters {
+			policyNamespaceOf[target.Name] = target.Authorization.PolicyNamespace
+		}
+		a.robots, err = authorization.NewRobotStore(origin.Kubernetes, policyNamespaceOf)
+		if err != nil {
+			return nil, fmt.Errorf("robot observation: %w", err)
+		}
+		a.workers = append(a.workers, a.robots.Run)
+	}
 	return a, nil
 }
 
@@ -141,11 +155,23 @@ func (a *authorizationRuntime) observeHealth(ctx context.Context, logger *zap.Lo
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	previous := make(map[string][]string)
+	var previousRobots []string
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if a.robots != nil {
+				_, degraded := a.robots.Health()
+				if !slices.Equal(previousRobots, degraded) {
+					if len(degraded) != 0 {
+						logger.Warn("robot observation degraded", zap.Strings("policyNamespaces", degraded))
+					} else {
+						logger.Info("robot observation recovered")
+					}
+					previousRobots = degraded
+				}
+			}
 			for name, target := range a.targets {
 				degraded := target.Store.Health().Degraded
 				if slices.Equal(previous[name], degraded) {

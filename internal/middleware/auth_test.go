@@ -252,3 +252,22 @@ func TestAuthenticate(t *testing.T) {
 		assert.NotContains(t, w.Body.String(), secret)
 	}
 }
+
+// A robot token never reaches an AuthManager that cannot verify robots
+// (Kubernetes mode, or robots disabled); it is a plain 401.
+func TestAuthRobotTokenWithoutVerifier(t *testing.T) {
+	called := false
+	mgr := &testutil.MockAuthManager{AuthenticateFn: func(context.Context, string, *http.Request) (auth.ClusterCredential, error) {
+		called = true
+		return auth.ClusterCredential{BearerToken: "x"}, nil
+	}}
+	r := gin.New()
+	r.GET("/api/v1/clusters/:cluster/x", middleware.Auth(mgr), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/clusters/c1/x", nil)
+	req.Header.Set("Authorization", "Bearer capp_rbt_aaaaaaaaaaaaaaaaaaaaaaaaaa_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+	require.False(t, called, "the robot token must not reach the AuthManager")
+	require.Equal(t, apierrors.CodeUnauthorized, decodeError(t, w).Code)
+}

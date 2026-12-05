@@ -30,6 +30,13 @@ server:
 authorization:
   mode: kubernetes # kubernetes | backend-policy; all three auth providers
   restrictedBindingNamePrefixes: ["system:"]
+  # Robot tokens for CI (backend-policy only; see docs/robots.md). Env overrides:
+  # CAPP_AUTHORIZATION_ROBOTS_ENABLED, _DEFAULTTTLDAYS, _MAXTTLDAYS, _MAXPERNAMESPACE.
+  robots:
+    enabled: false
+    defaultTTLDays: 90
+    maxTTLDays: 365
+    maxPerNamespace: 20
 
 auth:
   # mode controls how incoming requests are authenticated. Options:

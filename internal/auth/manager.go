@@ -94,6 +94,10 @@ type ClusterCredential struct {
 	// IdentityAuthority identifies the trusted reviewer endpoint or LDAP issuer,
 	// with URL user information, query and fragment removed.
 	IdentityAuthority string
+
+	// Robot is set only for a verified robot token (AuthProvider "robot").
+	// Backend-policy authorization uses it instead of ImpersonateUser and groups.
+	Robot *RobotIdentity
 }
 
 // TokenPair is issued by Login/PasswordLogin and OAuth exchange in openshift mode,

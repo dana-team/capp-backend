@@ -910,12 +910,15 @@ func sizeValues(size ResourceSize) (string, error) {
 func validateAuthorization(cfg *Config) []error {
 	switch cfg.Authorization.Mode {
 	case "", AuthorizationModeKubernetes:
+		if cfg.Authorization.Robots.Enabled {
+			return []error{errors.New("config: authorization.robots.enabled requires authorization.mode backend-policy")}
+		}
 		return nil
 	case AuthorizationModeBackendPolicy:
 	default:
 		return []error{errors.New("config: authorization.mode must be kubernetes or backend-policy")}
 	}
-	var errs []error
+	errs := validateRobots(cfg.Authorization.Robots)
 	if cfg.Authorization.RestrictedBindingNamePrefixes == nil {
 		errs = append(errs, errors.New("config: authorization.restrictedBindingNamePrefixes must be explicitly supplied and non-null"))
 	} else if err := authorization.ValidateBindingNamePrefixes(cfg.Authorization.RestrictedBindingNamePrefixes); err != nil {
@@ -941,6 +944,22 @@ func validateAuthorization(cfg *Config) []error {
 				}
 			}
 		}
+	}
+	return errs
+}
+
+func validateRobots(robots RobotsConfig) []error {
+	if !robots.Enabled {
+		return nil
+	}
+	var errs []error
+	if robots.DefaultTTLDays < 1 || robots.MaxTTLDays < 1 {
+		errs = append(errs, errors.New("config: authorization.robots.defaultTTLDays and maxTTLDays must be at least 1"))
+	} else if robots.DefaultTTLDays > robots.MaxTTLDays {
+		errs = append(errs, errors.New("config: authorization.robots.defaultTTLDays must not exceed maxTTLDays"))
+	}
+	if robots.MaxPerNamespace < 1 {
+		errs = append(errs, errors.New("config: authorization.robots.maxPerNamespace must be at least 1"))
 	}
 	return errs
 }
