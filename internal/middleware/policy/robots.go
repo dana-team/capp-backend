@@ -8,8 +8,17 @@ import (
 	"github.com/dana-team/capp-backend/internal/authorization"
 	"github.com/dana-team/capp-backend/internal/middleware"
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"k8s.io/apimachinery/pkg/api/validation"
 )
+
+// robotAuthTotal counts robot token verifications by result. There is no robot
+// label: the set of robots is unbounded.
+var robotAuthTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "capp_backend_robot_auth_total",
+	Help: "Robot token verifications by result (ok, invalid, expired, unavailable).",
+}, []string{"result"})
 
 // Option configures optional parts of the policy chain.
 type Option func(*options)
@@ -43,12 +52,16 @@ func (a *requestAuthentication) VerifyRobot(token string) (auth.ClusterCredentia
 	robot, err := a.robots.Verify(token)
 	switch {
 	case errors.Is(err, authorization.ErrUnavailable):
+		robotAuthTotal.WithLabelValues("unavailable").Inc()
 		return auth.ClusterCredential{}, auth.ErrRobotUnavailable
 	case errors.Is(err, authorization.ErrRobotExpired):
+		robotAuthTotal.WithLabelValues("expired").Inc()
 		return auth.ClusterCredential{}, auth.ErrTokenExpired
 	case err != nil:
+		robotAuthTotal.WithLabelValues("invalid").Inc()
 		return auth.ClusterCredential{}, auth.ErrUnauthenticated
 	}
+	robotAuthTotal.WithLabelValues("ok").Inc()
 	credential := auth.ClusterCredential{
 		ImpersonateUser:   auth.RobotUsername(robot.Namespace, robot.Name),
 		AuthProvider:      auth.AuthProviderRobot,

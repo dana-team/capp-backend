@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/dana-team/capp-backend/internal/apierrors"
 	"github.com/dana-team/capp-backend/internal/auth"
@@ -117,8 +118,34 @@ func (h *Handler) deleteManagedNamespace(c *gin.Context) {
 			return
 		}
 	}
+	if admin.robots {
+		h.deleteNamespaceRobots(c, admin, &progress)
+	}
 	progress.succeeded = true
 	tracking.RespondDeleted(c, h.tracker.DeleteNamespace(c, progress.namespace))
+}
+
+// robotCleanupTimeout bounds robot cleanup on namespace delete. The cleanup runs
+// after everything the response reports, so a slow policy API cannot hold the
+// DELETE open until the client times out without knowing it succeeded.
+var robotCleanupTimeout = 5 * time.Second
+
+// deleteNamespaceRobots deletes the robots of a deleted namespace, best effort
+// and within robotCleanupTimeout. A robot left behind is orphaned by the
+// namespace UID and grants nothing; it stays listed so it can be deleted.
+func (h *Handler) deleteNamespaceRobots(c *gin.Context, admin *Administration, progress *namespaceOperation) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), robotCleanupTimeout)
+	defer cancel()
+	deleted, err := admin.deleteRobots(ctx, progress.namespace)
+	if err != nil {
+		reason := "storage error"
+		if ctx.Err() != nil {
+			reason = "timed out"
+		}
+		h.logger.Warn("namespace robots not deleted", zap.String("cluster", c.Param("cluster")), zap.String("namespace", progress.namespace), zap.Int("deleted", deleted), zap.String("reason", reason))
+	} else if deleted > 0 {
+		progress.completed = append(progress.completed, "robotsDeleted")
+	}
 }
 
 // requireAdministration verifies operator access and returns the cluster's

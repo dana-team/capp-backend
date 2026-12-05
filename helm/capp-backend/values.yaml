@@ -34,7 +34,7 @@ config:
     # restrictedBindingNamePrefixes blocks User/Group policy bindings by case-sensitive prefix.
     # Backend-policy only. Required and non-null; [] disables restrictions; entries cannot be empty.
     restrictedBindingNamePrefixes: ["system:"]
-    # robots are long-lived, namespace-scoped bearer tokens for CI.
+    # robots are long-lived, namespace-scoped bearer tokens for CI (docs/robots.md).
     # Backend-policy only; startup rejects enabled: true in kubernetes mode. When
     # enabled, the chart also lets the backend watch robot Secrets in each
     # policyNamespace. Turning it off makes every robot token a 401 (kill switch);
