@@ -47,6 +47,13 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  {{- if (($.Values.config.authorization).robots).enabled }}
+  # Robot Secrets (label rcs.dana.io/authorization=robot). Namespaced on purpose:
+  # a ClusterRole grant of watch on secrets would expose every Secret of the cluster.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

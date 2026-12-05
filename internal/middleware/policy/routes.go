@@ -24,12 +24,18 @@ const (
 	// Authenticated routes need a verified identity and nothing else: no
 	// cluster, namespace or role.
 	Authenticated Category = "authenticated"
+	// Robots manages the robots of one namespace. A namespace role from
+	// AllowedRoles allows it, or cluster operator authority when Operator is
+	// set. A robot credential never passes.
+	Robots Category = "robots"
 )
 
 // Rule declares the roles accepted by one API operation.
 type Rule struct {
 	Category     Category
 	AllowedRoles []string
+	// Operator lets cluster operators act without a namespace role (Robots only).
+	Operator bool
 }
 
 const (

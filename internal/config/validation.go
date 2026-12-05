@@ -910,12 +910,15 @@ func sizeValues(size ResourceSize) (string, error) {
 func validateAuthorization(cfg *Config) []error {
 	switch cfg.Authorization.Mode {
 	case "", AuthorizationModeKubernetes:
+		if cfg.Authorization.Robots.Enabled {
+			return []error{errors.New("config: authorization.robots.enabled requires authorization.mode backend-policy")}
+		}
 		return nil
 	case AuthorizationModeBackendPolicy:
 	default:
 		return []error{errors.New("config: authorization.mode must be kubernetes or backend-policy")}
 	}
-	var errs []error
+	errs := validateRobots(cfg.Authorization.Robots)
 	if cfg.Authorization.RestrictedBindingNamePrefixes == nil {
 		errs = append(errs, errors.New("config: authorization.restrictedBindingNamePrefixes must be explicitly supplied and non-null"))
 	} else if err := authorization.ValidateBindingNamePrefixes(cfg.Authorization.RestrictedBindingNamePrefixes); err != nil {
@@ -941,6 +944,30 @@ func validateAuthorization(cfg *Config) []error {
 				}
 			}
 		}
+	}
+	return errs
+}
+
+// MaxRobotTTLDays caps authorization.robots.maxTTLDays at ten years. Without a
+// cap a large value overflows days*24h or puts the expiry past year 9999, which
+// ParseRobot rejects, leaving a robot that 401s but counts toward the limit.
+const MaxRobotTTLDays = 3650
+
+func validateRobots(robots RobotsConfig) []error {
+	if !robots.Enabled {
+		return nil
+	}
+	var errs []error
+	switch {
+	case robots.DefaultTTLDays < 1 || robots.MaxTTLDays < 1:
+		errs = append(errs, errors.New("config: authorization.robots.defaultTTLDays and maxTTLDays must be at least 1"))
+	case robots.MaxTTLDays > MaxRobotTTLDays:
+		errs = append(errs, fmt.Errorf("config: authorization.robots.maxTTLDays must not exceed %d", MaxRobotTTLDays))
+	case robots.DefaultTTLDays > robots.MaxTTLDays:
+		errs = append(errs, errors.New("config: authorization.robots.defaultTTLDays must not exceed maxTTLDays"))
+	}
+	if robots.MaxPerNamespace < 1 {
+		errs = append(errs, errors.New("config: authorization.robots.maxPerNamespace must be at least 1"))
 	}
 	return errs
 }

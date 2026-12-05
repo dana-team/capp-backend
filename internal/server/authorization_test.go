@@ -437,6 +437,37 @@ func TestAuthorizationRuntimeReady(t *testing.T) {
 	}
 }
 
+// Robots enabled but never synchronized (no RBAC on robot Secrets, for example)
+// keep the replica unready; once synchronized they do not affect readiness.
+func TestAuthorizationRuntimeReadyRobots(t *testing.T) {
+	synced, _, _ := policyStore(t, nil)
+	mgr := &testutil.MockClusterManager{ListFn: func() []cluster.ClusterMeta { return []cluster.ClusterMeta{{Name: "synced", Healthy: true}} }}
+	robots, err := authorization.NewRobotStore(fake.NewClientset(), map[string]string{"synced": "policies"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &authorizationRuntime{targets: map[string]policy.Target{"synced": {Store: synced}}, robots: robots}
+	if a.ready(mgr) {
+		t.Fatal("ready before robot observation synchronized")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- robots.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for !a.ready(mgr) {
+		if time.Now().After(deadline) {
+			t.Fatal("not ready after robot observation synchronized")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func acceptedReview(t *testing.T, request *http.Request, caller string) authv1.TokenReview {
 	t.Helper()
 	var review authv1.TokenReview
