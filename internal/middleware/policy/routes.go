@@ -134,6 +134,18 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 		declaration{method: http.MethodGet, path: cappPath + "/metrics/:metric", rule: Rule{Category: Denied}},
 		declaration{method: http.MethodGet, path: cappPath + "/logs", rule: read},
 	)
+	// Robot management: viewers and editors read, editors create and rotate,
+	// operators may also list, read and delete (revoke during an incident)
+	// without resource access. Robots themselves never pass these rules.
+	robotsPath := namespacePath + "/robots"
+	robotRead := Rule{Category: Robots, AllowedRoles: read.AllowedRoles, Operator: true}
+	declarations = append(declarations,
+		declaration{method: http.MethodGet, path: robotsPath, rule: robotRead},
+		declaration{method: http.MethodGet, path: robotsPath + "/:name", rule: robotRead},
+		declaration{method: http.MethodPost, path: robotsPath, rule: Rule{Category: Robots, AllowedRoles: write.AllowedRoles}},
+		declaration{method: http.MethodPost, path: robotsPath + "/:name/rotate", rule: Rule{Category: Robots, AllowedRoles: write.AllowedRoles}},
+		declaration{method: http.MethodDelete, path: robotsPath + "/:name", rule: Rule{Category: Robots, AllowedRoles: write.AllowedRoles, Operator: true}},
+	)
 	if metricsPath != "" {
 		if err := config.ValidateMetricsPath(metricsPath); err != nil {
 			return nil, err

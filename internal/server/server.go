@@ -17,6 +17,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/middleware/policy"
 	"github.com/dana-team/capp-backend/internal/resources"
 	"github.com/dana-team/capp-backend/internal/resources/cluster/namespaces"
+	"github.com/dana-team/capp-backend/internal/resources/namespaced/robots"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
 	"github.com/dana-team/capp-backend/internal/server/ui"
 	cfuncapi "github.com/dana-team/capp-backend/pkg/api/cfunc"
@@ -203,6 +204,9 @@ func newServer(
 		} else {
 			registry.Register(namespaces.New(logger).WithTracker(options.tracker))
 		}
+	}
+	if authorization != nil && authorization.robots != nil {
+		registry.Register(robots.New(logger, cfg.Authorization.Robots, authorization.robotTargets))
 	}
 	registry.Mount(resourceGroup)
 

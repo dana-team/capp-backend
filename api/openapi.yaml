@@ -120,6 +120,8 @@ tags:
     description: ConfigMap resource management
   - name: secrets
     description: Secret resource management
+  - name: robots
+    description: Robot tokens — long-lived, namespace-scoped bearer tokens for CI. Backend-policy only; the routes exist only when authorization.robots.enabled is true.
   - name: drift
     description: Differences between the cluster and the recorded desired state. Present only when desiredState.enabled is true; the routes answer 501 otherwise.
   - name: cfunc
@@ -142,6 +144,13 @@ components:
         unavailable verification returns 503 INTERNAL_ERROR with
         "identity verification is unavailable". Migration conceals destination
         verification failures as 403 POLICY_DENIED. Client login flows are unchanged.
+        A token starting with `capp_rbt_` is a robot token (backend-policy with
+        authorization.robots.enabled): the backend verifies it itself and never
+        sends it to LDAP, OpenShift or a TokenReview. Without robots enabled it
+        is 401. Unknown, revoked and wrong tokens are 401 "request is not
+        authenticated", expired ones 401 "token has expired", and before the
+        backend has observed the robots 503 INTERNAL_ERROR with details.reason
+        POLICY_UNAVAILABLE (retry).
 
   schemas:
     # ── Error ────────────────────────────────────────────────────────────────────
@@ -1196,6 +1205,61 @@ components:
           items:
             $ref: '#/components/schemas/DriftMissing'
 
+    RobotRequest:
+      type: object
+      required: [name, role]
+      properties:
+        name:
+          type: string
+          description: DNS-1123 label, unique in the namespace.
+        role:
+          type: string
+          enum: [viewer, editor]
+        ttlDays:
+          type: integer
+          minimum: 1
+          description: Token lifetime in days, up to authorization.robots.maxTTLDays. Defaults to defaultTTLDays.
+        description:
+          type: string
+          maxLength: 256
+    RobotRotateRequest:
+      type: object
+      properties:
+        ttlDays:
+          type: integer
+          minimum: 1
+    Robot:
+      type: object
+      required: [name, namespace, cluster, role, createdBy, createdAt, expiresAt, expired, orphaned]
+      properties:
+        name: {type: string}
+        namespace: {type: string}
+        cluster: {type: string}
+        role: {type: string, enum: [viewer, editor]}
+        createdBy: {type: string, description: Verified user who created the robot.}
+        createdAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        description: {type: string}
+        expired: {type: boolean, description: The token has expired; the robot is kept until deleted or rotated.}
+        orphaned: {type: boolean, description: The namespace was deleted and recreated after the robot was made; the robot grants nothing.}
+    RobotWithToken:
+      allOf:
+        - $ref: '#/components/schemas/Robot'
+        - type: object
+          required: [token]
+          properties:
+            token:
+              type: string
+              description: Shown only in this response. Matches capp_rbt_[a-z2-7]{26}_[A-Za-z0-9_-]{43}.
+    RobotListResponse:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Robot'
+        total: {type: integer}
     SecretNameListResponse:
       type: object
       properties:
@@ -3907,6 +3971,173 @@ paths:
           $ref: '#/components/responses/Forbidden'
         "409":
           $ref: '#/components/responses/Conflict'
+
+  /api/v1/clusters/{cluster}/namespaces/{namespace}/robots:
+    get:
+      tags: [robots]
+      summary: List the robots of a namespace
+      description: |
+        Lists robots without tokens, expired and orphaned ones included. Allowed
+        for viewers and editors of the namespace and for cluster operators.
+        Robot credentials are always denied.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+      responses:
+        "200":
+          description: Robots of the namespace, by name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RobotListResponse'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "503":
+          description: Backend-policy observations are unavailable (INTERNAL_ERROR with details.reason POLICY_UNAVAILABLE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags: [robots]
+      summary: Create a robot
+      description: |
+        Creates a robot with one role in this namespace and returns its token
+        once (`Cache-Control: no-store`). The backend keeps only a hash: a token
+        cannot be shown again. A create whose response was lost answers 409
+        ALREADY_EXISTS on retry; rotate the robot to get a new token. Editors only.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RobotRequest'
+      responses:
+        "201":
+          description: Created; the only response that carries this token.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RobotWithToken'
+        "400":
+          description: Invalid name, role, ttlDays or description (BAD_REQUEST).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "409":
+          description: The robot exists (details.reason ALREADY_EXISTS) or the namespace has authorization.robots.maxPerNamespace robots (ROBOT_LIMIT_REACHED).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/clusters/{cluster}/namespaces/{namespace}/robots/{name}:
+    get:
+      tags: [robots]
+      summary: Get a robot
+      description: Returns one robot without its token. Same access as list.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+      responses:
+        "200":
+          description: The robot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Robot'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [robots]
+      summary: Delete (revoke) a robot
+      description: |
+        Deletes the robot; its token stops working on every replica as soon as
+        that replica's watch sees the delete. Editors and cluster operators.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/clusters/{cluster}/namespaces/{namespace}/robots/{name}/rotate:
+    post:
+      tags: [robots]
+      summary: Rotate a robot's token
+      description: |
+        Issues a new token (returned once, `Cache-Control: no-store`) and resets
+        the expiry; the old token stops working as replicas observe the change.
+        There is no overlap window: rotate, update the CI secret, rerun. The body
+        is optional; without ttlDays the robot's stored lifetime is reused,
+        capped at authorization.robots.maxTTLDays. Editors only.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RobotRotateRequest'
+      responses:
+        "200":
+          description: Rotated; the only response that carries the new token.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RobotWithToken'
+        "400":
+          description: Invalid name, role, ttlDays or description (BAD_REQUEST).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "409":
+          description: The robot changed concurrently (retry), or it is orphaned (details.reason ROBOT_ORPHANED; delete and create it again).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /api/v1/clusters/{cluster}/namespaces/{namespace}/secrets/names:
     get:
