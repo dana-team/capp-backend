@@ -6,7 +6,7 @@ Enable authorized users to configure and observe an ImageBuild through a dedicat
 
 **References:** [delivery plan](../plan.md) — Phase 5, *Backend ImageBuild integration*; [requirements](../requirements.md); [research](../research.md); [Phase 2 HLD](../phase-2/hld.md#architecture); [ImageBuild API](https://github.com/dana-team/image-builder-operator/blob/d3c8789effe06e488f3519c44d4a674bc6e51e19/api/v1alpha1/imagebuild_types.go#L56)
 
-The backend contract includes ImageBuild configuration, status, retry configuration, cancel configuration, history, and automatic rebuild on source changes. Logs are out of scope for the initial contract. The backend configures the ImageBuild custom resource and observes the resulting attempts; the ImageBuild Operator performs the build and automatic rebuild according to that configuration.
+The backend contract includes ImageBuild configuration, status, and automatic rebuild on source changes. Logs, explicit retry actions, cancellation, and build-history reconstruction are out of scope for the initial contract. The backend configures the ImageBuild custom resource and observes the status fields provided by the ImageBuild Operator.
 
 ## Architecture
 
@@ -27,9 +27,9 @@ The backend contract includes ImageBuild configuration, status, retry configurat
 2. The ImageBuild API validates the request, checks authorization, derives the build cluster from the source Capp's placement, and persists the ImageBuild intent and Capp association.
 3. The backend configures the ImageBuild custom resource beside the source Capp without copying secret contents.
 4. The ImageBuild Operator automatically executes and, when configured, rebuilds from source changes using the platform-provided disconnected inputs.
-5. The ImageBuild API observes ImageBuild status and exposes build state, failure information, history, and the successful output-image reference when available.
+5. The ImageBuild API observes ImageBuild status and exposes conditions, build references, the successful output-image reference, and on-commit state when provided.
 6. The Capp API associates the successful output image with the source Capp deployment path; a tracked Capp resolves the registry tag locally and applies its configured rollout behavior.
-7. If a build fails, the backend exposes the failure and can configure a retry; failover to another cluster is not part of this phase.
+7. If a build fails, the backend exposes the failure; a later spec change or configured on-commit event may cause a new operator-managed build. Failover to another cluster is not part of this phase.
 
 ## Key decisions
 
@@ -41,9 +41,9 @@ The ImageBuild runs in the source Capp's cluster and publishes its successful im
 
 ### Keep ImageBuild as a separate backend resource
 
-ImageBuild has an independent lifecycle and status model, so create, status, retry, cancel, history, and source-change rebuild operations belong to a dedicated ImageBuild API. Capp retains only the association and deployment-facing image configuration. This follows the separation between the backend Capp API and the Image Builder Operator API.
+ImageBuild has an independent lifecycle and status model, so create, status, and source-change rebuild configuration belong to a dedicated ImageBuild API. Explicit retry and cancel actions are not exposed because the pinned operator API does not define them. Capp retains only the association and deployment-facing image configuration. This follows the separation between the backend Capp API and the Image Builder Operator API.
 
-**Tradeoff:** The backend must coordinate two resource lifecycles and handle association consistency when a build is retried, cancelled, migrated, or replaced.
+**Tradeoff:** The backend cannot provide immediate retry or cancellation controls without a future ImageBuild Operator API extension.
 
 ### Keep one active builder per output image
 
