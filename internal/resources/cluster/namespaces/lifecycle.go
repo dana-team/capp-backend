@@ -110,6 +110,16 @@ func (h *Handler) deleteManagedNamespace(c *gin.Context) {
 		return
 	}
 	progress.completed = append(progress.completed, "namespaceDeletionAccepted")
+	if admin.robots {
+		// Best effort: a robot left behind is orphaned by the namespace UID and
+		// grants nothing; it stays listed so it can be deleted.
+		deleted, err := admin.deleteRobots(c.Request.Context(), progress.namespace)
+		if err != nil {
+			h.logger.Warn("namespace robots not deleted", zap.String("cluster", c.Param("cluster")), zap.String("namespace", progress.namespace), zap.Int("deleted", deleted), zap.String("reason", "storage error"))
+		} else if deleted > 0 {
+			progress.completed = append(progress.completed, "robotsDeleted")
+		}
+	}
 	if policy != nil {
 		err := admin.policyClient.Delete(c.Request.Context(), policy, client.Preconditions{UID: &policy.UID, ResourceVersion: &policy.ResourceVersion})
 		if err != nil && !k8serrors.IsNotFound(err) {

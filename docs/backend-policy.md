@@ -96,6 +96,11 @@ Here `C` is `/api/v1/clusters/:cluster` and `N` is `C/namespaces/:namespace`.
 | cfunc function test call (`.../cfunc/functions/:name/test`) | editor |
 | Capp log stream (`.../capps/:name/logs`) | viewer or editor; pods are watched and logs read with the backend credential, refused outside the authorized namespace |
 | cfunc function logs (`.../cfunc/functions/:name/logs`) | viewer or editor; pod logs are read with the backend credential, refused outside the authorized namespace |
+| GET `N/robots[/:name]` | viewer, editor or configured operator ([robots](robots.md)) |
+| POST `N/robots`, POST `N/robots/:name/rotate` | editor only (an operator would otherwise mint a resource token) |
+| DELETE `N/robots/:name` | editor or configured operator |
+
+**Robot principals** ([robots](robots.md), when `authorization.robots.enabled`): a robot token authenticates as `robot:<namespace>/<name>` with `authProvider: robot` and `identityAuthority: robot:<cluster>`, but authorization never matches that name against User or Group bindings. A robot has exactly one role (`viewer` or `editor`) in exactly one namespace on one cluster, bound to the namespace UID it was created in, and is treated in every row above like a user with that role there and nowhere else. It is never an operator, even when `operatorUsers` lists its name; it cannot reach any robot route; discovery and aggregate lists show only its namespace; migration is denied unless both ends are its own namespace. A robot token is never sent to LDAP, an OpenShift reviewer or a TokenReview.
 
 Viewer reads include **Secret payloads** exposed by the existing API. There is no per-object ACL or field redaction. Disabling a resource route does not disable supporting operations of another enabled API: migration still copies managed Secrets and ConfigMaps. Review these compound operations before adoption.
 
@@ -237,6 +242,8 @@ After initial sync, transient watch errors retain the last valid state and emit 
 Migration destinations use a stricter disclosure contract: unknown clusters, rejected destination tokens, unavailable destination reviewers, denied or excluded namespaces, missing/unsynchronized observations, and pending UID association all return the same 403 `FORBIDDEN` / `POLICY_DENIED` envelope. Only after destination policy authorization and the namespace boundary pass may an unhealthy destination return 503 `CLUSTER_UNHEALTHY`. Source identity verification and policy unavailability retain their distinct 503 contracts above. See [migration](migration.md).
 
 After initial synchronization, invalid/missing policy, unmanaged/terminating/absent target and UID mismatch deny ordinary scoped access. Before synchronization, otherwise valid scoped targets can return unavailable even when protected; allowlist rejection is independent of readiness. Discovery excludes known ineligible/pending namespaces and can return empty success. Ordinary execution failures retain existing Kubernetes error mapping without fallback.
+
+**Robots** have their own observation: each replica watches the robot Secrets of every policy namespace (label `rcs.dana.io/authorization=robot`). Until that watch has synchronized, every robot token, even a made-up one, answers 503 `POLICY_UNAVAILABLE` so CI retries; user traffic and `/readyz` are not affected. After sync, unknown, revoked and wrong tokens are 401 `request is not authenticated` and expired ones 401 `token has expired`. A delete or rotate stops the old token on each replica as soon as that replica's watch sees the change; like policies, there is no fixed deadline. Degraded robot watches log `robot observation degraded` / `robot observation recovered`. `capp_backend_robot_auth_total{result}` counts verifications (`ok`, `invalid`, `expired`, `unavailable`).
 
 LDAP account/group changes affect newly issued JWTs; existing JWT identities remain valid until expiry or signing-key withdrawal. OpenShift identity changes remain subject to its review cache lifetime; passthrough reviews each request.
 
