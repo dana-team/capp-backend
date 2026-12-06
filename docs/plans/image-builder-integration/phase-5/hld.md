@@ -68,6 +68,10 @@ Invalid source/build-mode combinations, unauthorized operations, missing require
 3. **Expose successful builds to Capp deployment** — Persist the output-image relationship and integrate it with static-image or registry-tracking deployment behavior.
 4. **Preserve and recover build intent** — Carry ImageBuild configuration through desired-state recovery, rollback, and migration without introducing cross-cluster ImageBuild failover.
 
+## Follow-up
+
+Support migration of `OnCommit` ImageBuilds only after the ImageBuild Operator provides a pause or disable operation. Until then, migration is limited to non-`OnCommit` ImageBuilds with a terminal source build; migration creates a new destination build and does not allow concurrent builders for the shared output image.
+
 ## Assumptions
 
 - Required disconnected platform prerequisites and runtime dependencies are installed and maintained outside this phase.
