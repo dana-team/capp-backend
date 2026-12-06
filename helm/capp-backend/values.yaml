@@ -34,6 +34,16 @@ config:
     # restrictedBindingNamePrefixes blocks User/Group policy bindings by case-sensitive prefix.
     # Backend-policy only. Required and non-null; [] disables restrictions; entries cannot be empty.
     restrictedBindingNamePrefixes: ["system:"]
+    # robots are long-lived, namespace-scoped bearer tokens for CI (docs/robots.md).
+    # Backend-policy only; startup rejects enabled: true in kubernetes mode. When
+    # enabled, the chart also lets the backend watch robot Secrets in each
+    # policyNamespace. Turning it off makes every robot token a 401 (kill switch);
+    # the robots are kept and work again once it is turned back on.
+    robots:
+      enabled: false
+      defaultTTLDays: 90 # token lifetime when a create has no ttlDays
+      maxTTLDays: 365 # upper bound for ttlDays; lowering it does not shorten existing tokens
+      maxPerNamespace: 20 # robots per namespace, expired and orphaned ones included
   server:
     port: 8080
     readTimeoutSeconds: 30
