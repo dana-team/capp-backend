@@ -22,7 +22,9 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 
+	"github.com/dana-team/capp-backend/pkg/api/common"
 	"github.com/gin-gonic/gin"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -314,7 +316,7 @@ func translateK8sError(err error) *APIError {
 	case k8serrors.IsUnauthorized(err):
 		return &APIError{Code: CodeUnauthorized, Message: "unauthorized", Status: http.StatusUnauthorized, cause: err}
 	case k8serrors.IsInvalid(err):
-		return &APIError{Code: CodeBadRequest, Message: "request validation failed", Status: http.StatusBadRequest, cause: err}
+		return invalidError(err)
 	case k8serrors.IsServiceUnavailable(err):
 		return &APIError{Code: CodeInternal, Message: "service temporarily unavailable", Status: http.StatusServiceUnavailable, cause: err}
 	case k8serrors.IsTimeout(err), k8serrors.IsServerTimeout(err):
@@ -325,6 +327,33 @@ func translateK8sError(err error) *APIError {
 		}
 		return nil
 	}
+}
+
+// invalidError maps a Kubernetes 422 Invalid error to a 400 that says which
+// fields were rejected and why. The causes describe only the request the
+// caller sent (kubectl shows the same), so they are safe to return. They are
+// listed in details.causes for clients that point at the field, and appended
+// to the message for clients that show only the message (cappctl, capp-mcp).
+func invalidError(err error) *APIError {
+	apiErr := &APIError{Code: CodeBadRequest, Message: "request validation failed", Status: http.StatusBadRequest, cause: err}
+	var statusErr *k8serrors.StatusError
+	if !errors.As(err, &statusErr) || statusErr.Status().Details == nil || len(statusErr.Status().Details.Causes) == 0 {
+		return apiErr
+	}
+	k8sCauses := statusErr.Status().Details.Causes
+	causes := make([]common.FieldCause, 0, len(k8sCauses))
+	texts := make([]string, 0, len(k8sCauses))
+	for _, cause := range k8sCauses {
+		causes = append(causes, common.FieldCause{Field: cause.Field, Reason: string(cause.Type), Message: cause.Message})
+		text := cause.Message
+		if cause.Field != "" {
+			text = cause.Field + ": " + text
+		}
+		texts = append(texts, text)
+	}
+	apiErr.Message += ": " + strings.Join(texts, "; ")
+	apiErr.Details = map[string]any{"causes": causes}
+	return apiErr
 }
 
 var admissionWebhookDeniedRe = regexp.MustCompile(`^admission webhook "[^"]+" denied the request: (.+)$`)

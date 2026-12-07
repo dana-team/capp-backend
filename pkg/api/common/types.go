@@ -61,3 +61,18 @@ type Warning struct {
 type DeleteResponse struct {
 	Warnings []Warning `json:"warnings,omitempty"`
 }
+
+// FieldCause is one field of a request that Kubernetes validation rejected.
+// An error response with code BAD_REQUEST lists them in details.causes.
+type FieldCause struct {
+	// Field is the path of the rejected field, e.g. "spec.scaleMetric".
+	// Empty when the cause is not tied to one field.
+	Field string `json:"field,omitempty"`
+
+	// Reason is the Kubernetes cause type, e.g. "FieldValueInvalid" or
+	// "FieldValueRequired".
+	Reason string `json:"reason,omitempty"`
+
+	// Message says what is wrong, e.g. `Unsupported value: "foo"`.
+	Message string `json:"message"`
+}
