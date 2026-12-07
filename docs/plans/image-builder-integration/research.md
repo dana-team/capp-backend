@@ -29,6 +29,8 @@ Existing platform prerequisites, confirmed by the user: OpenShift Builds Operato
 
 3. **Registry updates use existing Capp behavior.** The updater changes Capp’s desired image digest; Capp then creates a revision and follows its configured rollout without build-specific promotion logic.
 
+   **New finding:** ImageBuild rebuilds currently publish to the configured output tag, so a new source tag can replace the image at that same tag instead of creating a separately discoverable output tag. The proposed image-builder-operator change is to publish a distinct output tag for each new source tag. This is independent of Capp image-updater, whose existing exact-tag and SemVer discovery remains unchanged. Whether same-tag overwrite is removed or retained as an explicit option remains to be decided.
+
 4. **Preserve explicit image references.** Add registry tracking as an optional Capp image source. [API][b-api]; [UI][f-image].
 
    Backup, rollback and migration must preserve the Capp tracking configuration; the ImageBuild remains scoped to its build cluster. [Backup][b-backup]; [rollback][b-rollback]; [migration][b-migrate].
