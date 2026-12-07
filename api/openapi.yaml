@@ -243,6 +243,25 @@ components:
           enum: [passthrough, openshift, ldap]
           example: passthrough
 
+    WhoAmIResponse:
+      type: object
+      required: [username, groups]
+      properties:
+        username:
+          type: string
+          description: Verified username, the name RoleBindings and backend-policy bindings match.
+          example: alice
+        groups:
+          type: array
+          items:
+            type: string
+          description: Verified groups. Empty array when the caller has none.
+          example: [team-a]
+        authProvider:
+          type: string
+          description: Provider that verified the identity.
+          example: ldap
+
     OpenShiftAuthorizeResponse:
       type: object
       properties:
@@ -2386,6 +2405,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthModeResponse'
+
+  /api/v1/auth/whoami:
+    get:
+      tags: [auth]
+      summary: Get the verified identity of the caller
+      description: |
+        Returns the username and groups the authentication chain verified for this
+        request. Needs authentication only: no cluster, namespace or role, in both
+        authorization modes. Passthrough mode has no verified username (Kubernetes
+        mode) or no identity shared across targets (backend-policy mode), so it
+        returns 501 / NOT_SUPPORTED.
+      responses:
+        "200":
+          description: Verified identity.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WhoAmIResponse'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "501":
+          description: The configured auth mode does not identify users.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          $ref: '#/components/responses/IdentityVerificationUnavailable'
 
   /api/v1/auth/login:
     post:

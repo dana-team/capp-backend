@@ -107,3 +107,14 @@ func TestRoutesLookup(t *testing.T) {
 		})
 	}
 }
+
+func TestRoutes_WhoAmIIsAuthenticated(t *testing.T) {
+	routes, err := policy.NewRoutes("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, ok := routes.Lookup(http.MethodGet, "/api/v1/auth/whoami")
+	if !ok || rule.Category != policy.Authenticated || len(rule.AllowedRoles) != 0 {
+		t.Fatalf("Lookup(GET /api/v1/auth/whoami) = %+v, %t; want Authenticated rule", rule, ok)
+	}
+}

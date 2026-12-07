@@ -175,6 +175,12 @@ func newServer(
 	// ── Auth endpoints ────────────────────────────────────────────────────────
 	authGroup := engine.Group("/api/v1/auth")
 	registerAuthRoutes(authGroup, authMgr, cfg.Auth.Mode)
+	// Backend-policy mode authenticates through the global chain instead.
+	if authorization == nil {
+		authGroup.GET("/whoami", middleware.Auth(authMgr), whoamiHandler)
+	} else {
+		authGroup.GET("/whoami", whoamiHandler)
+	}
 
 	// ── Cluster endpoints (listing only — no cluster middleware needed) ────────
 	clusterListGroup := engine.Group("/api/v1/clusters")

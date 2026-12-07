@@ -67,6 +67,7 @@ GET    /api/v1/cfunc/flavors                           (no auth) — flavor name
 GET    /api/v1/cfunc/sizes                             (no auth) — size names only; exists only when resources.cfunc.enabled
 
 GET    /api/v1/auth/mode                               (no auth)
+GET    /api/v1/auth/whoami                             (auth only) — verified username and groups; no cluster or role; `Authenticated` policy category in backend-policy mode; 501 NOT_SUPPORTED in passthrough
 POST   /api/v1/auth/login                              (no auth)
 POST   /api/v1/auth/refresh                            (no auth)
 GET    /api/v1/auth/openshift/authorize                (no auth, openshift mode only)
