@@ -12,7 +12,8 @@
 //	    "code":    "NOT_FOUND",
 //	    "message": "capp \"my-app\" not found in namespace \"default\"",
 //	    "status":  404,
-//	    "details": {}
+//	    "details": {},
+//	    "requestId": "7f8e…"
 //	  }
 //	}
 package apierrors
@@ -54,6 +55,10 @@ const (
 	CodeDesiredStateFailed    = "DESIRED_STATE_FAILED"
 )
 
+// RequestIDHeader carries the request's correlation ID. The RequestID
+// middleware sets it on every response; Respond copies it into the envelope.
+const RequestIDHeader = "X-Request-ID"
+
 // ReasonPolicyDenied is the public reason for an authorization policy denial.
 const ReasonPolicyDenied = "POLICY_DENIED"
 
@@ -73,9 +78,24 @@ type APIError struct {
 	// Details holds optional structured context. May be nil.
 	Details map[string]any `json:"details,omitempty"`
 
+	// RequestID is the request's correlation ID, copied by Respond from the
+	// X-Request-ID response header, so a user who reports an error gives the
+	// ID that finds its log line.
+	RequestID string `json:"requestId,omitempty"`
+
 	// cause holds the original error for server-side logging. It is never
-	// serialized to JSON or exposed to clients.
+	// serialized to JSON or exposed to clients. The logging middleware logs
+	// it (with credentials redacted) unless sensitive is set.
 	cause error `json:"-"`
+
+	// sensitive keeps cause out of the server logs as well; see
+	// NewInternalSensitive.
+	sensitive bool `json:"-"`
+}
+
+// CauseSensitive reports whether the cause must not be logged.
+func (e *APIError) CauseSensitive() bool {
+	return e.sensitive
 }
 
 // Unwrap returns the underlying cause so errors.Is/As can traverse the chain.
@@ -131,6 +151,19 @@ func NewInternal(err error) *APIError {
 		Status:  http.StatusInternalServerError,
 		cause:   err,
 	}
+}
+
+// NewInternalSensitive is NewInternal for an error whose text must not reach
+// the server logs either: errors returned by an identity provider (LDAP
+// directory, TokenReview, OAuth server) can carry raw diagnostics, request
+// bodies or credentials, which the backend-policy and LDAP contracts forbid
+// logging. The cause stays reachable through errors.Is/As; the logs show only
+// its Go type. Use NewInternal for everything else, so failures stay
+// debuggable.
+func NewInternalSensitive(err error) *APIError {
+	apiErr := NewInternal(err)
+	apiErr.sensitive = true
+	return apiErr
 }
 
 // NewClusterNotFound returns a 404 error for an unknown cluster name.
@@ -283,7 +316,8 @@ func NewPrometheusQueryTimeout(err error) *APIError {
 //
 // The original error is attached to the Gin context (via c.Error) so the
 // logging middleware can record it server-side without leaking it to the
-// client. Respond calls c.Abort() so no further handlers are executed.
+// client. The written envelope carries the request ID. Respond calls
+// c.Abort() so no further handlers are executed.
 func Respond(c *gin.Context, err error) {
 	// Attach the original error for server-side logging.
 	_ = c.Error(err)
@@ -295,7 +329,11 @@ func Respond(c *gin.Context, err error) {
 			apiErr = NewInternal(err)
 		}
 	}
-	c.AbortWithStatusJSON(apiErr.Status, gin.H{"error": apiErr})
+	// Copy before adding the request ID: an *APIError may be a value shared
+	// between requests.
+	out := *apiErr
+	out.RequestID = c.Writer.Header().Get(RequestIDHeader)
+	c.AbortWithStatusJSON(out.Status, gin.H{"error": &out})
 }
 
 // translateK8sError maps a Kubernetes API error to an APIError with a safe,

@@ -64,7 +64,9 @@ func Authenticate(c *gin.Context, mgr auth.AuthManager) (auth.ClusterCredential,
 				Code: apierrors.CodeInternal, Message: auth.ErrIdentityUnavailable.Error(), Status: http.StatusServiceUnavailable,
 			})
 		default:
-			apierrors.Respond(c, apierrors.NewInternal(err))
+			// Raw reviewer and directory errors must never be logged; the
+			// sanitized TokenReviewDiagnostic above is what the log gets.
+			apierrors.Respond(c, apierrors.NewInternalSensitive(err))
 		}
 		return auth.ClusterCredential{}, false
 	}

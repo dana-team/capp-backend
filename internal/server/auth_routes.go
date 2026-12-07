@@ -89,7 +89,7 @@ func loginHandler(mgr auth.AuthManager, mode string) gin.HandlerFunc {
 						Code: apierrors.CodeInternal, Message: auth.ErrDirectoryUnavailable.Error(), Status: http.StatusServiceUnavailable,
 					})
 				default:
-					apierrors.Respond(c, apierrors.NewInternal(err))
+					apierrors.Respond(c, apierrors.NewInternalSensitive(err))
 				}
 				return
 			}
@@ -113,7 +113,7 @@ func loginHandler(mgr auth.AuthManager, mode string) gin.HandlerFunc {
 			case errors.Is(err, auth.ErrUnauthenticated):
 				apierrors.Respond(c, apierrors.NewUnauthorized("invalid cluster token"))
 			default:
-				apierrors.Respond(c, apierrors.NewInternal(err))
+				apierrors.Respond(c, apierrors.NewInternalSensitive(err))
 			}
 			return
 		}
@@ -148,7 +148,7 @@ func refreshHandler(mgr auth.AuthManager, mode string) gin.HandlerFunc {
 				apierrors.Respond(c, apierrors.NewUnauthorized("refresh token rejected by identity provider"))
 				return
 			}
-			apierrors.Respond(c, apierrors.NewInternal(err))
+			apierrors.Respond(c, apierrors.NewInternalSensitive(err))
 			return
 		}
 
@@ -218,7 +218,7 @@ func openshiftCallbackHandler(mgr auth.AuthManager) gin.HandlerFunc {
 				apierrors.Respond(c, apierrors.NewUnauthorized("OAuth authentication failed"))
 				return
 			}
-			apierrors.Respond(c, apierrors.NewInternal(err))
+			apierrors.Respond(c, apierrors.NewInternalSensitive(err))
 			return
 		}
 

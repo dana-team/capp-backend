@@ -47,6 +47,9 @@ func CORS(allowedOrigins []string) gin.HandlerFunc {
 		c.Header("Access-Control-Allow-Headers",
 			"Authorization, Content-Type, Accept, X-Request-ID")
 		c.Header("Access-Control-Max-Age", "86400")
+		// Let the browser frontend read the correlation ID it can show in
+		// an error report.
+		c.Header("Access-Control-Expose-Headers", "X-Request-ID")
 
 		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)
