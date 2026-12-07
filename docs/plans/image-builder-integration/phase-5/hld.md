@@ -30,6 +30,7 @@ The backend contract includes ImageBuild configuration, status, and automatic re
 5. The ImageBuild API observes ImageBuild status and exposes conditions, build references, the successful output-image reference, and on-commit state when provided.
 6. The Capp API associates the successful output image with the source Capp deployment path; a tracked Capp resolves the registry tag locally and applies its configured rollout behavior.
 7. If a build fails, the backend exposes the failure; a later spec change or configured on-commit event may cause a new operator-managed build. Failover to another cluster is not part of this phase.
+8. An authorized delete explicitly removes an ImageBuild; removing or replacing its Capp association does not delete it, and retention-managed history or published artifacts remain governed by the retention policy.
 
 ## Key decisions
 
@@ -41,7 +42,7 @@ The ImageBuild runs in the source Capp's cluster and publishes its successful im
 
 ### Keep ImageBuild as a separate backend resource
 
-ImageBuild has an independent lifecycle and status model, so create, status, and source-change rebuild configuration belong to a dedicated ImageBuild API. Explicit retry and cancel actions are not exposed because the pinned operator API does not define them. Capp retains only the association and deployment-facing image configuration. This follows the separation between the backend Capp API and the Image Builder Operator API.
+ImageBuild has an independent lifecycle and status model, so create, status, source-change rebuild configuration, and explicit deletion belong to a dedicated ImageBuild API. Removing or replacing a Capp association does not delete the ImageBuild. Explicit retry and cancel actions are not exposed because the pinned operator API does not define them. Capp retains only the association and deployment-facing image configuration. This follows the separation between the backend Capp API and the Image Builder Operator API.
 
 **Tradeoff:** The backend cannot provide immediate retry or cancellation controls without a future ImageBuild Operator API extension.
 

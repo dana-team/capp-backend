@@ -10,7 +10,7 @@ Define the backend resource and persistence contracts for configuring, observing
 
 ### ImageBuild API resource
 
-Provide a namespaced ImageBuild backend resource linked to exactly one source Capp. Create, full-replacement update, get, and list operate through the existing namespaced authorization and cluster-client boundaries. The response distinguishes desired configuration from read-only operator observation.
+Provide a namespaced ImageBuild backend resource linked to exactly one source Capp. Create, full-replacement update, get, list, and delete operate through the existing namespaced authorization and cluster-client boundaries. The response distinguishes desired configuration from read-only operator observation.
 
 #### ImageBuild API resource contract
 
@@ -18,6 +18,7 @@ Provide a namespaced ImageBuild backend resource linked to exactly one source Ca
 - Build intent supports the operator's supported source/build modes, output image reference, source and registry credential Secret references, and automatic-rebuild configuration. Secret references are names only and are never expanded or returned as Secret data.
 - A create or update rejects missing source Capp references, unsupported mode combinations, invalid output references, missing required credential references, or a second active builder for the same output publication boundary before a Kubernetes write.
 - PUT is full replacement for durable ImageBuild intent; omitted optional fields are cleared according to the API's existing JSON semantics.
+- DELETE explicitly removes the authorized ImageBuild resource; removing or replacing a Capp association does not delete the ImageBuild.
 - Reads expose non-sensitive configuration, `status.conditions`, `status.buildRef`, `status.lastBuildRunRef`, `status.buildRunCounter`, `status.latestImage`, and `status.onCommit` when present. Build status is observation and is not persisted as desired state.
 - Build failure, dependency failure, trust failure, and credential failure are returned as ImageBuild observations; backend operation failures remain ordinary API errors.
 
@@ -28,6 +29,7 @@ Provide a namespaced ImageBuild backend resource linked to exactly one source Ca
 - Invalid source/build-mode or credential-reference combinations fail without creating or updating an ImageBuild.
 - A read returns the operator's condition observations, build references, counter, and latest successful image without exposing Secret contents.
 - Two active ImageBuild intents targeting the same output image cannot both be accepted.
+- An authorized delete removes the selected ImageBuild while retaining any history or published artifacts covered by the configured retention policy.
 - Existing Capp routes and static/tracked image behavior remain compatible when no ImageBuild association is supplied.
 
 ### Capp association and successful-image deployment
@@ -39,7 +41,7 @@ Associate ImageBuild intent with the source Capp while preserving the existing C
 - The source Capp stores only the ImageBuild association and deployment-facing output-image configuration required by the existing static-image or registry-tracking path; it does not copy ImageBuild status into Capp rollout status.
 - A successful output reference is usable by Capps in other supported clusters through the registry; those clusters do not create ImageBuild resources.
 - Registry reachability, credentials, digest resolution, and rollout results remain independent observations and are not converted into ImageBuild success.
-- Removing or replacing the association does not delete an unrelated ImageBuild unless the existing resource ownership contract explicitly binds deletion; the LLD must preserve that ownership decision in the implementation.
+- Removing or replacing the association never deletes the ImageBuild; deletion is available only through the explicit authorized ImageBuild delete operation.
 
 #### Capp association and successful-image deployment acceptance cases
 
