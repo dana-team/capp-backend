@@ -220,7 +220,7 @@ internal/
     auth/                       # login, logout, context commands
     capps/                      # Capps ResourceCommand: get/list/create/update/delete/migrate/rollback/rollout/drift
     capprevisions/              # CappRevisions ResourceCommand: get only
-  apierrors/                    # Canonical error types
+  apierrors/                    # Canonical error types; Kubernetes 422 Invalid → 400 with the rejected fields in the message and `details.causes` (`common.FieldCause`)
 pkg/api/                        # REST API DTOs (capps, namespaces, configmaps, secrets, boundcapps, clusters, cfunc, common); no imports, shared by server, cappctl and capp-mcp
 pkg/k8s/                        # Kubernetes scheme builder (registers the Capp and Fission CRD types)
 pkg/clientversion/              # backend↔client version check (known clients, User-Agent, warning header, minor comparison); no Gin/K8s imports

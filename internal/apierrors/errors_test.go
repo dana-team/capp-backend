@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 )
 
 func init() {
@@ -232,6 +233,42 @@ func TestRespond_K8sForbidden_AdmissionWebhookDenied(t *testing.T) {
 	e := decodeError(t, w)
 	assert.Equal(t, CodeForbidden, e.Code)
 	assert.Equal(t, `metadata.name: Invalid value: "Invalid_Name!": must be a valid DNS-1123 label`, e.Message)
+}
+
+func TestRespond_K8sInvalid(t *testing.T) {
+	withCauses := k8serrors.NewInvalid(schema.GroupKind{Group: "rcs.dana.io", Kind: "Capp"}, "web", field.ErrorList{
+		field.NotSupported(field.NewPath("spec", "scaleMetric"), "foo", []string{"cpu", "memory"}),
+		field.Required(field.NewPath("spec", "configurationSpec"), ""),
+	})
+	// A cause that is not tied to one field, as some webhooks return.
+	withCauses.ErrStatus.Details.Causes = append(withCauses.ErrStatus.Details.Causes,
+		metav1.StatusCause{Type: metav1.CauseTypeFieldValueInvalid, Message: "at most one of cpu or rps may be set"})
+
+	cases := map[string]struct {
+		err      error
+		wantBody string
+	}{
+		"causes are listed and appended to the message": {
+			err: withCauses,
+			wantBody: `{"error":{"code":"BAD_REQUEST","status":400,
+				"message":"request validation failed: spec.scaleMetric: Unsupported value: \"foo\": supported values: \"cpu\", \"memory\"; spec.configurationSpec: Required value; at most one of cpu or rps may be set",
+				"details":{"causes":[
+					{"field":"spec.scaleMetric","reason":"FieldValueNotSupported","message":"Unsupported value: \"foo\": supported values: \"cpu\", \"memory\""},
+					{"field":"spec.configurationSpec","reason":"FieldValueRequired","message":"Required value"},
+					{"reason":"FieldValueInvalid","message":"at most one of cpu or rps may be set"}]}}}`,
+		},
+		"no causes keeps the generic message": {
+			err:      &k8serrors.StatusError{ErrStatus: metav1.Status{Status: metav1.StatusFailure, Code: http.StatusUnprocessableEntity, Reason: metav1.StatusReasonInvalid}},
+			wantBody: `{"error":{"code":"BAD_REQUEST","status":400,"message":"request validation failed"}}`,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := recordResponse(t, func(c *gin.Context) { Respond(c, tc.err) })
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.JSONEq(t, tc.wantBody, w.Body.String())
+		})
+	}
 }
 
 func TestRespond_GenericError(t *testing.T) {

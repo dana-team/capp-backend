@@ -174,6 +174,27 @@ components:
                   items:
                     type: string
                     enum: [namespaceCreated, quotaSaved, namespaceDeletionAccepted]
+                causes:
+                  type: array
+                  description: >-
+                    On BAD_REQUEST from Kubernetes validation, the fields that
+                    were rejected and why. The same causes are appended to the
+                    message as "<field>: <message>", separated by "; ".
+                  items:
+                    type: object
+                    required: [message]
+                    properties:
+                      field:
+                        type: string
+                        description: Path of the rejected field; absent when the cause is not tied to one field.
+                        example: spec.scaleMetric
+                      reason:
+                        type: string
+                        description: Kubernetes cause type.
+                        example: FieldValueNotSupported
+                      message:
+                        type: string
+                        example: 'Unsupported value: "foo": supported values: "cpu", "memory"'
 
     # ── Auth ─────────────────────────────────────────────────────────────────────
     LoginRequest:
