@@ -291,3 +291,36 @@ func TestRespondNoContent(t *testing.T) {
 	})
 	assert.Equal(t, http.StatusNoContent, w.Code)
 }
+
+func TestRespond_IncludesRequestIDWithoutMutatingSharedError(t *testing.T) {
+	shared := NewForbidden("nope")
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	c.Header(RequestIDHeader, "req-1")
+
+	Respond(c, shared)
+
+	assert.Equal(t, "req-1", decodeError(t, w).RequestID)
+	assert.Empty(t, shared.RequestID, "an APIError value may be shared between requests")
+}
+
+func TestRespond_OmitsEmptyRequestID(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+
+	Respond(c, NewBadRequest("bad"))
+
+	assert.NotContains(t, w.Body.String(), "requestId")
+}
+
+func TestNewInternalSensitive(t *testing.T) {
+	cause := errors.New("raw directory diagnostic")
+	err := NewInternalSensitive(cause)
+	assert.True(t, err.CauseSensitive())
+	assert.False(t, NewInternal(cause).CauseSensitive())
+	require.ErrorIs(t, err, cause, "the cause stays reachable for errors.Is")
+	assert.Equal(t, CodeInternal, err.Code)
+	assert.Equal(t, http.StatusInternalServerError, err.Status)
+}

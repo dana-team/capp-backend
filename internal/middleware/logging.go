@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -11,26 +12,33 @@ import (
 	"go.uber.org/zap"
 )
 
-// causeSafeToLog lists the APIError codes whose constructor already
-// sanitizes its cause before storing it (dropping tokens/URLs), so it is
-// safe to put in server logs. Every other APIError's cause is excluded by
-// default: NewInternal, for example, wraps whatever error a lower layer
-// returned, which can carry credentials or other request-specific detail.
-var causeSafeToLog = map[string]bool{
-	apierrors.CodePrometheusQueryFailed: true,
-	apierrors.CodePrometheusTimeout:     true,
-}
-
 // Logging returns a Gin middleware that emits one structured log entry per
 // request after the handler chain completes. Fields included:
 //
-//   - requestId  — the X-Request-ID header value, or a generated UUID
+//   - requestId  — the ID assigned by RequestID (also in the error envelope)
 //   - method     — HTTP method
 //   - path       — request path (with query string)
 //   - status     — HTTP response status code
-//   - latencyMs  — handler duration in milliseconds
+//   - latency    — handler duration
 //   - ip         — client IP address
 //   - userAgent  — User-Agent header
+//   - cluster    — the cluster name, when the cluster middleware resolved it
+//
+// When the handler chain recorded errors (apierrors.Respond does), these are
+// added:
+//
+//   - error      — the recorded errors; an APIError shows its client message
+//   - errorCode  — the APIError code sent to the client
+//   - errorCause — the full cause chain the client never sees
+//   - errorType  — the Go types along the cause chain, without plain
+//     errors.New/fmt.Errorf wrappers (e.g. "*url.Error > *net.OpError >
+//     *os.SyscallError > syscall.Errno"), for filtering by kind of failure
+//
+// The client response is sanitized; the log is not, because it is the only
+// place a failure can be debugged. Credentials are still kept out of it:
+// every error string goes through redactSecrets, and the cause of an
+// APIError built with apierrors.NewInternalSensitive (identity-provider
+// errors) is withheld and only its type is logged.
 //
 // Log level is determined by the response status:
 //   - 5xx → error
@@ -46,8 +54,9 @@ func Logging(logger *zap.Logger) gin.HandlerFunc {
 		status := c.Writer.Status()
 
 		fields := []zap.Field{
+			zap.String("requestId", requestID(c)),
 			zap.String("method", c.Request.Method),
-			zap.String("path", c.Request.URL.RequestURI()),
+			zap.String("path", redactSecrets(c.Request.URL.RequestURI())),
 			zap.Int("status", status),
 			zap.Duration("latency", latency),
 			zap.String("ip", c.ClientIP()),
@@ -61,26 +70,8 @@ func Logging(logger *zap.Logger) gin.HandlerFunc {
 			}
 		}
 
-		// Include handler errors stored via c.Error() by the error response
-		// layer so that sanitized client responses can still be debugged.
-		// APIError.Error() deliberately omits its cause, since for most codes
-		// (NewInternal in particular) it can carry request-specific detail
-		// unsafe even for server logs. Only unwrap the codes in
-		// causeSafeToLog, whose constructors already sanitize the cause.
 		if len(c.Errors) > 0 {
-			fields = append(fields, zap.String("error", c.Errors.String()))
-			var causes []string
-			for _, ginErr := range c.Errors {
-				var apiErr *apierrors.APIError
-				if errors.As(ginErr.Err, &apiErr) && causeSafeToLog[apiErr.Code] {
-					if cause := errors.Unwrap(apiErr); cause != nil {
-						causes = append(causes, cause.Error())
-					}
-				}
-			}
-			if len(causes) > 0 {
-				fields = append(fields, zap.String("errorCause", strings.Join(causes, "; ")))
-			}
+			fields = append(fields, errorFields(c.Errors)...)
 		}
 
 		switch {
@@ -92,4 +83,71 @@ func Logging(logger *zap.Logger) gin.HandlerFunc {
 			logger.Info("request completed", fields...)
 		}
 	}
+}
+
+// errorFields describes the errors a request recorded with c.Error.
+func errorFields(errs []*gin.Error) []zap.Field {
+	messages := make([]string, 0, len(errs))
+	var causes, types []string
+	var code string
+	for _, ginErr := range errs {
+		messages = append(messages, ginErr.Err.Error())
+
+		var apiErr *apierrors.APIError
+		if !errors.As(ginErr.Err, &apiErr) {
+			// A plain error: its message above is the whole story.
+			types = append(types, typeChain(ginErr.Err))
+			continue
+		}
+		code = apiErr.Code
+		cause := errors.Unwrap(apiErr)
+		if cause == nil {
+			continue
+		}
+		types = append(types, typeChain(cause))
+		if apiErr.CauseSensitive() {
+			causes = append(causes, "withheld (sensitive)")
+		} else {
+			causes = append(causes, cause.Error())
+		}
+	}
+
+	fields := []zap.Field{zap.String("error", redactSecrets(strings.Join(messages, "; ")))}
+	if code != "" {
+		fields = append(fields, zap.String("errorCode", code))
+	}
+	if len(causes) > 0 {
+		fields = append(fields, zap.String("errorCause", redactSecrets(strings.Join(causes, "; "))))
+	}
+	if len(types) > 0 {
+		fields = append(fields, zap.String("errorType", strings.Join(types, "; ")))
+	}
+	return fields
+}
+
+// typeChain lists the Go types along err's single-error Unwrap chain,
+// leaving out the errors.New and fmt.Errorf types that say nothing about the
+// failure. When only those are present, it names the innermost one. An error
+// that joins several (errors.Join) ends the chain.
+func typeChain(err error) string {
+	var types []string
+	last := ""
+	for ; err != nil; err = errors.Unwrap(err) {
+		last = fmt.Sprintf("%T", err)
+		if !genericErrorTypes[last] {
+			types = append(types, last)
+		}
+	}
+	if len(types) == 0 {
+		return last
+	}
+	return strings.Join(types, " > ")
+}
+
+// genericErrorTypes are the standard library error types that carry only a
+// message.
+var genericErrorTypes = map[string]bool{
+	"*errors.errorString": true,
+	"*fmt.wrapError":      true,
+	"*fmt.wrapErrors":     true,
 }

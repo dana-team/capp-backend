@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -574,8 +575,8 @@ func TestNewProviderConfigurations(t *testing.T) {
 						body, err = json.Marshal(tc.body)
 						require.NoError(t, err)
 					}
-					first := startupRequest(t, servers[0], tc.method, tc.path, tokens[tc.user], string(body), tc.status)
-					second := startupRequest(t, servers[1], tc.method, tc.path, tokens[tc.user], string(body), tc.status)
+					first := withoutRequestID(startupRequest(t, servers[0], tc.method, tc.path, tokens[tc.user], string(body), tc.status))
+					second := withoutRequestID(startupRequest(t, servers[1], tc.method, tc.path, tokens[tc.user], string(body), tc.status))
 					if first != second {
 						t.Errorf("independent instance responses differ: %s / %s", first, second)
 					}
@@ -732,4 +733,13 @@ func renderProviderConfig(t *testing.T, helm string, configuration, secrets map[
 		t.Fatal("rendered ConfigMap has no config.yaml")
 	}
 	return []byte(cm.Data["config.yaml"])
+}
+
+// requestIDField matches the per-request correlation ID of an error envelope.
+var requestIDField = regexp.MustCompile(`,"requestId":"[^"]*"`)
+
+// withoutRequestID drops the error envelope's requestId, the one field that
+// differs between otherwise identical responses.
+func withoutRequestID(body string) string {
+	return requestIDField.ReplaceAllString(body, "")
 }

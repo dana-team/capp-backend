@@ -160,6 +160,16 @@ components:
             status:
               type: integer
               example: 404
+            requestId:
+              type: string
+              example: 3f2b6c1e-8d4a-4c7e-9b1f-2a6d5e8c9f01
+              description: >-
+                The request's correlation ID, also sent in the X-Request-ID
+                response header. A request that sends a valid X-Request-ID
+                (1–128 characters of A-Z, a-z, 0-9, ".", "_", ":", "-") keeps
+                it; otherwise the backend generates one. Quote it when
+                reporting an error: it finds the server log line, which holds
+                the cause the message leaves out.
             details:
               type: object
               additionalProperties: true

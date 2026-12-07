@@ -125,6 +125,7 @@ func newServer(
 
 	// ── Global middleware (applied to every route) ────────────────────────────
 	engine.Use(middleware.Recovery(logger))
+	engine.Use(middleware.RequestID())
 	engine.Use(middleware.Logging(logger))
 	engine.Use(middleware.Metrics())
 	engine.Use(middleware.CORS(cfg.Server.CORSAllowedOrigins))
