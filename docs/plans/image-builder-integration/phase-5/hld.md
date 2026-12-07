@@ -2,7 +2,7 @@
 
 ## Goal and scope
 
-Enable the Image Builder Operator to publish each Git-tagged source release under a distinct output image tag that the existing Capp SemVer image tracker can discover. A Git tag push triggers the build, and the output tag matches the source Git tag. This phase changes Image Builder Operator publishing behavior; it does not change Container App Operator image-updater behavior.
+Enable the Image Builder Operator to publish each Git-tagged source release under a distinct output image tag that the existing Capp SemVer image tracker can discover. Builds can be triggered by Git webhooks or authorized user requests, with publication governed by the ImageBuild output mode. This phase changes Image Builder Operator publishing behavior; it does not change Container App Operator image-updater behavior.
 
 **References:** [delivery plan](../plan.md) — Phase 5, *Image Builder Operator rebuild tags*; [requirements](../requirements.md); [research](../research.md); [Phase 1 HLD](../phase-1/hld.md#architecture); [Phase 1 image tracking contract](../phase-1/lld.md#image-update-configuration)
 
