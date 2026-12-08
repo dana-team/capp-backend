@@ -42,6 +42,10 @@ Each distinct Git SemVer tag maps to its matching output tag in the configured r
 
 Branch pushes identify commits but do not provide a SemVer release version. This release-tag flow does not assign SemVer versions to ordinary branch builds. Any branch-build output policy must remain separately defined and must not overwrite release tags.
 
+### Name webhook rebuilds by their trigger type
+
+The ImageBuild Operator currently calls its webhook rebuild mode `OnCommit`, but its webhook receives Git push events and Phase 5 uses both branch refs and tag refs. Rename the mode to `OnPush` as part of this phase and use output mode to select accepted refs: Configured accepts the configured branch, while Versioned accepts tag pushes. On-demand requests remain a separate trigger. This is an intentional API change; existing `OnCommit` values are not preserved because the operator has not shipped to production users.
+
 ## Failure modes
 
 - Duplicate webhook delivery for the same tag and commit must not create conflicting output identities; it should converge on the same tag and source revision.
@@ -52,6 +56,7 @@ Branch pushes identify commits but do not provide a SemVer release version. This
 
 - GitHub and GitLab tag push events are enabled and can reach the operator webhook endpoint.
 - The Image Builder Operator will be extended to accept tag push events from both providers; current repository behavior accepts provider push events but matches branch refs only.
+- The Image Builder Operator API will rename `OnCommit` rebuild configuration and related webhook-trigger state to `OnPush`; no `OnCommit` compatibility alias is required.
 - Users manage release tag naming and ensure tags intended for Capp SemVer tracking follow the configured SemVer range and prefix.
 - Capp image tracking is configured with a compatible SemVer range and prefix, and the deployment namespaces can read the output registry.
 - A source tag is the release boundary: one tag maps to one output tag; each new release requires a new Git tag.

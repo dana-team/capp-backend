@@ -15,7 +15,7 @@ Provide a namespaced ImageBuild backend resource linked to exactly one source Ca
 #### ImageBuild API resource contract
 
 - The API resource identifies the source Capp by same-cluster namespace/name and derives the build cluster from that Capp's placement; callers cannot select an alternate build cluster.
-- Build intent supports the operator's supported source/build modes, output image reference, source and registry credential Secret references, and automatic-rebuild configuration. Secret references are names only and are never expanded or returned as Secret data.
+- Build intent supports the operator's supported source/build modes, output image reference, source and registry credential Secret references, and automatic-rebuild configuration. Output references follow the [Phase 5 ImageBuild output policy](../phase-5/lld.md#imagebuild-output-policy); a digest is observed build output, not a writable target. Secret references are names only and are never expanded or returned as Secret data.
 - A create or update rejects missing source Capp references, unsupported mode combinations, invalid output references, missing required credential references, or a second active builder for the same output publication boundary before a Kubernetes write.
 - PUT is full replacement for durable ImageBuild intent; omitted optional fields are cleared according to the API's existing JSON semantics.
 - DELETE explicitly removes the authorized ImageBuild resource; removing or replacing a Capp association does not delete the ImageBuild.
