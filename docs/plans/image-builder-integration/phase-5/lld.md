@@ -17,15 +17,15 @@ Add an explicit policy for publishing to the configured image reference or, in V
 #### Output policy contract
 
 - Add `spec.output.mode` with `Configured` and `Versioned`; existing resources default to `Configured` for compatibility.
-- `Configured` accepts a repository reference with or without a tag. Digest-only references are not writable build targets; an untagged repository uses the build infrastructure's default output tag. Matching branch pushes and on-demand requests build the configured Git revision to this reference; neither trigger can override the image or tag.
-- `Versioned` requires a repository-only output reference, `spec.rebuild.mode: OnPush`, and `spec.onPush.webhookSecretRef`. It waits for a matching Git tag push webhook or on-demand request before building.
+- `Configured` accepts a repository reference with or without a tag. Digest-only references are not writable build targets; an untagged repository uses the build infrastructure's default output tag. Build-input spec changes, matching branch pushes, and on-demand requests build the configured Git revision to this reference; branch pushes and requests cannot override the image or tag.
+- `Versioned` requires a repository-only output reference, `spec.rebuild.mode: OnPush`, and `spec.onPush.webhookSecretRef`. It builds only on a matching Git tag push or on-demand request. Spec changes are reconciled and validated but do not start a build; updated build inputs apply to the next trigger.
 - Invalid mode or mode/reference combinations are rejected before reconciliation. Successful builds report their resulting image through `status.latestImage`.
 
 #### Output policy acceptance cases
 
 - An existing resource without `spec.output.mode` keeps Configured behavior; a digest-only target is rejected.
 - Configured mode uses the configured reference for a matching branch push or on-demand request; requests cannot override the image or tag.
-- Versioned mode accepts a repository-only reference and does not build before a matching tag push or on-demand request.
+- Versioned mode does not build on spec changes or branch pushes; it builds on a matching tag push or on-demand request.
 
 ### On-demand rebuild request
 
@@ -34,6 +34,7 @@ Allow an authorized user to request a build through ImageBuild metadata.
 #### On-demand rebuild contract
 
 - Each new rebuild-request annotation value represents one request; reconciling the same value does not create another BuildRun.
+- In Versioned mode, an on-demand request uses the current configured build inputs and requested output tag, even if those inputs changed since the previous build.
 - Configured-mode requests build the configured Git revision to the configured reference. A configured tag is reused; an untagged reference uses the build infrastructure's default output tag.
 - Versioned mode requires a valid container image tag, builds the configured Git revision, and uses the requested tag only for the output image. It does not look up that tag in Git.
 - Rebuilding an existing output tag is explicit and may replace the image behind that tag. Requests arriving during an active build remain pending and are processed with their own inputs.
@@ -52,6 +53,7 @@ Use Git push webhooks for both output modes, selecting branch or tag refs accord
 - Rename `spec.onCommit` to `spec.onPush`; `spec.onPush.webhookSecretRef` configures authentication. `spec.rebuild.mode: OnPush` enables webhook rebuilds. GitHub and GitLab push events use provider authentication and repository matching.
 - A Versioned release event has `ref: refs/tags/<tag>` and a non-empty commit SHA. The tag selects both the source commit and output image tag.
 - Configured mode accepts branch refs matching `refs/heads/<spec.source.git.revision>` and builds the configured reference. Versioned mode accepts tag refs and ignores branch pushes.
+- A spec update in Versioned mode does not create a webhook trigger or BuildRun; the next tag push builds the tagged commit with the current build configuration, and the next on-demand request uses the current configured Git revision and request tag.
 - Rename the webhook trigger status subtree from `status.onCommit` to `status.onPush`. It records `lastReceived`, `pending`, `lastTriggeredBuildRun`, and `triggerCounter`. Rename the event type to `ImageBuildPushEvent` with `Ref`, `CommitSHA`, and `ReceivedAt`; `Ref` identifies the branch or tag. Reconciliation builds from the pending event and records the triggering commit when it creates a BuildRun.
 - Duplicate delivery for the same tag and commit converges on one effective build trigger. Unmatched events return HTTP 202; malformed payloads return 400, unauthenticated matching events return 401, and Kubernetes failures return 500.
 
