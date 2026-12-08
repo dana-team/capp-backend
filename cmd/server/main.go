@@ -260,6 +260,7 @@ func buildLogger(cfg *config.Config) (*zap.Logger, error) {
 
 	zapCfg.Level = zap.NewAtomicLevelAt(level)
 	zapCfg.DisableCaller = !cfg.Logging.AddCallerInfo
+	zapCfg.DisableStacktrace = true
 
 	return zapCfg.Build()
 }
