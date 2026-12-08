@@ -13,6 +13,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/config"
 	"github.com/dana-team/capp-backend/internal/middleware/policy"
 	"github.com/dana-team/capp-backend/internal/resources/cluster/namespaces"
+	"github.com/dana-team/capp-backend/internal/resources/namespaced/robots"
 	"github.com/dana-team/capp-backend/pkg/k8s"
 	"github.com/go-logr/zapr"
 	"go.uber.org/zap"
@@ -34,6 +35,8 @@ type authorizationRuntime struct {
 	// robots is nil unless authorization.robots.enabled. One store watches the
 	// robot Secrets of every policy namespace; each replica runs its own.
 	robots *authorization.RobotStore
+	// robotTargets stores each cluster's robots through the origin system client.
+	robotTargets map[string]robots.Target
 }
 
 func newAuthorization(cfg *config.Config, mgr cluster.ClusterManager, originConfig *rest.Config) (_ *authorizationRuntime, err error) {
@@ -111,6 +114,10 @@ func newAuthorization(cfg *config.Config, mgr cluster.ClusterManager, originConf
 			return nil, fmt.Errorf("robot observation: %w", err)
 		}
 		a.workers = append(a.workers, a.robots.Run)
+		a.robotTargets = make(map[string]robots.Target, len(cfg.Clusters))
+		for _, target := range cfg.Clusters {
+			a.robotTargets[target.Name] = robots.Target{Client: origin.Resources, PolicyNamespace: target.Authorization.PolicyNamespace}
+		}
 	}
 	return a, nil
 }
