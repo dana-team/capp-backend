@@ -62,6 +62,10 @@ const RequestIDHeader = "X-Request-ID"
 // ReasonPolicyDenied is the public reason for an authorization policy denial.
 const ReasonPolicyDenied = "POLICY_DENIED"
 
+// ReasonPolicyUnavailable is the public reason when authorization observations
+// have not synchronized yet; the client should retry.
+const ReasonPolicyUnavailable = "POLICY_UNAVAILABLE"
+
 // APIError is the canonical error type for all HTTP responses. It implements
 // the error interface so it can be passed through normal Go error handling
 // paths and detected with errors.As.

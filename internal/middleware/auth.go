@@ -42,7 +42,19 @@ func Authenticate(c *gin.Context, mgr auth.AuthManager) (auth.ClusterCredential,
 	// Cluster-list routes omit the :cluster parameter.
 	clusterName := c.Param("cluster")
 
-	cred, err := mgr.Authenticate(c.Request.Context(), clusterName, c.Request)
+	var cred auth.ClusterCredential
+	var err error
+	if token, ok := auth.RequestBearerToken(c.Request); ok && auth.IsRobotToken(token) {
+		// A robot token never reaches an AuthManager, so it is never sent to
+		// LDAP, an OpenShift reviewer or a TokenReview. Without a verifier
+		// (Kubernetes mode, or robots disabled) it is a plain 401.
+		err = auth.ErrUnauthenticated
+		if verifier, ok := mgr.(auth.RobotVerifier); ok {
+			cred, err = verifier.VerifyRobot(token)
+		}
+	} else {
+		cred, err = mgr.Authenticate(c.Request.Context(), clusterName, c.Request)
+	}
 	if AbortIfCanceled(c) {
 		return auth.ClusterCredential{}, false
 	}
@@ -58,6 +70,11 @@ func Authenticate(c *gin.Context, mgr auth.AuthManager) (auth.ClusterCredential,
 		case errors.Is(err, auth.ErrDirectoryUnavailable):
 			apierrors.Respond(c, &apierrors.APIError{
 				Code: apierrors.CodeInternal, Message: auth.ErrDirectoryUnavailable.Error(), Status: http.StatusServiceUnavailable,
+			})
+		case errors.Is(err, auth.ErrRobotUnavailable):
+			apierrors.Respond(c, &apierrors.APIError{
+				Code: apierrors.CodeInternal, Message: auth.ErrRobotUnavailable.Error(), Status: http.StatusServiceUnavailable,
+				Details: map[string]any{"reason": apierrors.ReasonPolicyUnavailable},
 			})
 		case errors.Is(err, auth.ErrIdentityUnavailable):
 			apierrors.Respond(c, &apierrors.APIError{

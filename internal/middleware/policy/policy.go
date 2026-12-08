@@ -40,7 +40,7 @@ const (
 	auditAuthorityNone     = "none"
 )
 
-const reasonPolicyUnavailable = "POLICY_UNAVAILABLE"
+const reasonPolicyUnavailable = apierrors.ReasonPolicyUnavailable
 
 // Target holds a cluster's observed policy and backend execution clients.
 // The caller owns their lifecycle; none may use end-user impersonation.
@@ -74,7 +74,8 @@ type policyDecision struct {
 // Install globally after CORS, with Logging and Recovery, without
 // Kubernetes-mode Auth/Cluster middleware. Discovery, aggregate and migration consumers
 // must use their category-specific authorization before accessing resources.
-func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterManager, routes *Routes, targets map[string]Target, logger *zap.Logger) gin.HandlerFunc {
+func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterManager, routes *Routes, targets map[string]Target, logger *zap.Logger, opts ...Option) gin.HandlerFunc {
+	o := applyOptions(opts)
 	sharedIdentity := authMode == config.AuthModeLDAP || authMode == config.AuthModeOpenShift
 	targets = maps.Clone(targets)
 	for name, target := range targets {
@@ -114,7 +115,7 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 			}
 			auditPolicy(logger, caller, decision, outcome)
 		}()
-		identities, ok := decision.prepareAuthentication(c, authMgr, clusterMgr, targets, sharedIdentity)
+		identities, ok := decision.prepareAuthentication(c, authMgr, clusterMgr, targets, sharedIdentity, o.robots)
 		if !ok {
 			return
 		}
@@ -132,7 +133,7 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 		}
 
 		target := targets[clusterName]
-		decision.operator = target.isOperator(caller, cred.ImpersonateGroups)
+		decision.operator = target.isOperator(cred)
 		if rule.Category == Administration && !decision.operator {
 			respondPolicyError(c, authorization.ErrDenied)
 			return
@@ -161,24 +162,10 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 				}
 			}
 		case Namespace, Migration:
-			namespace := c.Param("namespace")
-			if len(validation.ValidateNamespaceName(namespace, false)) != 0 {
-				respondPolicyError(c, authorization.ErrDenied)
+			if !decision.authorizeNamespaceRequest(c, target, rule, cred) {
 				return
 			}
-			decision.namespace = namespace
-			if target.Store == nil {
-				respondPolicyError(c, authorization.ErrUnavailable)
-				return
-			}
-
-			namespaceDetail := decision.isNamespaceDetail()
-			state, err := target.authorizeNamespace(namespace, caller, cred.ImpersonateGroups, rule.AllowedRoles, decision.operator, namespaceDetail)
-			decision.state = state
-			if err != nil {
-				respondPolicyError(c, err)
-				return
-			}
+			namespace, namespaceDetail := decision.namespace, decision.isNamespaceDetail()
 			switch {
 			case rule.Category == Migration:
 				decision.prepareMigration = func(clusterName, namespace string) (client.Client, client.Client, error) {
@@ -196,6 +183,10 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 				}
 			}
 
+		case Robots:
+			if !prepareRobots(c, &decision, target, rule, cred) {
+				return
+			}
 		case Discovery:
 			decision.discover = func(name string) ([]authorization.NamespaceState, bool, error) {
 				return identities.discover(clusterMgr, targets[name], rule.AllowedRoles, name, decision, logger)
@@ -217,13 +208,36 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 	}
 }
 
+// authorizeNamespaceRequest authorizes the URL namespace of a Namespace or
+// Migration request and records it in the decision. On failure it writes the
+// response and returns false.
+func (d *policyDecision) authorizeNamespaceRequest(c *gin.Context, target Target, rule Rule, cred auth.ClusterCredential) bool {
+	namespace := c.Param("namespace")
+	if len(validation.ValidateNamespaceName(namespace, false)) != 0 {
+		respondPolicyError(c, authorization.ErrDenied)
+		return false
+	}
+	d.namespace = namespace
+	if target.Store == nil {
+		respondPolicyError(c, authorization.ErrUnavailable)
+		return false
+	}
+	state, err := target.authorizeNamespace(d.cluster, namespace, cred, rule.AllowedRoles, d.operator, d.isNamespaceDetail())
+	d.state = state
+	if err != nil {
+		respondPolicyError(c, err)
+		return false
+	}
+	return true
+}
+
 func (d policyDecision) isGlobalDiscovery() bool {
 	return d.cluster == "" && d.category == Discovery && d.route == "/api/v1/clusters"
 }
 
-func (d *policyDecision) prepareAuthentication(c *gin.Context, mgr auth.AuthManager, clusters cluster.ClusterManager, targets map[string]Target, sharedIdentity bool) (*requestAuthentication, bool) {
+func (d *policyDecision) prepareAuthentication(c *gin.Context, mgr auth.AuthManager, clusters cluster.ClusterManager, targets map[string]Target, sharedIdentity bool, robots *authorization.RobotStore) (*requestAuthentication, bool) {
 	identities := &requestAuthentication{
-		AuthManager: mgr, sharedIdentity: sharedIdentity, credentials: make(map[string]auth.ClusterCredential),
+		AuthManager: mgr, sharedIdentity: sharedIdentity, credentials: make(map[string]auth.ClusterCredential), robots: robots,
 		allowPartialDiscovery: d.isGlobalDiscovery() && !sharedIdentity,
 	}
 	// Targetless protected routes still require verification before denial.
@@ -262,9 +276,19 @@ type requestAuthentication struct {
 	allowPartialDiscovery bool
 	targets               []string
 	credentials           map[string]auth.ClusterCredential
+	robots                *authorization.RobotStore
+	// robot is the verified robot credential of this request, if any. It is
+	// bound to one cluster; no AuthManager ever sees a robot token.
+	robot *auth.ClusterCredential
 }
 
 func (a *requestAuthentication) Authenticate(ctx context.Context, name string, r *http.Request) (auth.ClusterCredential, error) {
+	if a.robot != nil {
+		return *a.robot, nil
+	}
+	if token, ok := auth.RequestBearerToken(r); ok && auth.IsRobotToken(token) {
+		return auth.ClusterCredential{}, auth.ErrUnauthenticated
+	}
 	if a.targets != nil {
 		if err := a.authenticateTargets(ctx, r); err != nil {
 			return auth.ClusterCredential{}, err
@@ -403,13 +427,13 @@ func discoverNamespaces(mgr cluster.ClusterManager, target Target, cred auth.Clu
 	if err != nil {
 		return nil, false, authorization.ErrUnavailable
 	}
-	if target.isOperator(cred.ImpersonateUser, cred.ImpersonateGroups) {
+	if target.isOperator(cred) {
 		return nil, true, nil
 	}
 	if target.Store == nil {
 		return nil, false, authorization.ErrUnavailable
 	}
-	states, synced := target.Store.Eligible(cred.ImpersonateUser, cred.ImpersonateGroups, roles)
+	states, synced := target.eligible(name, cred, roles)
 	if !synced {
 		return nil, false, authorization.ErrUnavailable
 	}
@@ -472,7 +496,7 @@ func auditPolicy(logger *zap.Logger, caller string, decision policyDecision, out
 		switch decision.category {
 		case Administration:
 			authority = auditAuthorityOperator
-		case Namespace, Migration:
+		case Namespace, Migration, Robots:
 			authority = auditAuthorityPolicy
 			if decision.operator {
 				authority = auditAuthorityOperator
@@ -498,18 +522,20 @@ func (d policyDecision) isNamespaceDetail() bool {
 		(d.method == http.MethodPost && d.route == namespacePath+driftAccept)
 }
 
-func (t Target) authorizeNamespace(namespace, caller string, groups, roles []string, operator, namespaceDetail bool) (authorization.NamespaceState, error) {
+func (t Target) authorizeNamespace(cluster, namespace string, cred auth.ClusterCredential, roles []string, operator, namespaceDetail bool) (authorization.NamespaceState, error) {
 	if operator && namespaceDetail {
 		return authorization.NamespaceState{}, t.Store.CheckTarget(namespace)
 	}
 	if operator {
-		return t.Store.AuthorizeOperator(namespace, caller)
+		return t.Store.AuthorizeOperator(namespace, cred.ImpersonateUser)
 	}
-	return t.Store.Authorize(namespace, caller, groups, roles)
+	return t.authorize(cluster, namespace, cred, roles)
 }
 
-func (t Target) isOperator(username string, groups []string) bool {
-	if username == "" {
+// isOperator never holds for a robot, even if operatorUsers lists its name.
+func (t Target) isOperator(cred auth.ClusterCredential) bool {
+	username, groups := cred.ImpersonateUser, cred.ImpersonateGroups
+	if username == "" || cred.Robot != nil {
 		return false
 	}
 	if slices.Contains(t.OperatorUsers, username) {

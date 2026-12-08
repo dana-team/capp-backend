@@ -140,7 +140,11 @@ func newServer(
 	}
 
 	if authorization != nil {
-		engine.Use(policy.New(authMgr, cfg.Auth.Mode, clusterMgr, rules, authorization.targets, logger))
+		var opts []policy.Option
+		if authorization.robots != nil {
+			opts = append(opts, policy.WithRobots(authorization.robots))
+		}
+		engine.Use(policy.New(authMgr, cfg.Auth.Mode, clusterMgr, rules, authorization.targets, logger, opts...))
 	}
 
 	// ── Observability endpoints (no auth required) ────────────────────────────

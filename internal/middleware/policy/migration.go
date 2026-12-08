@@ -57,8 +57,8 @@ func migrationClients(mgr cluster.ClusterManager, targets map[string]Target, rol
 		return nil, nil, authorization.ErrDenied
 	}
 	destination.identity = cred
-	destination.operator = target.isOperator(cred.ImpersonateUser, cred.ImpersonateGroups)
-	destination.state, err = target.authorizeNamespace(namespace, cred.ImpersonateUser, cred.ImpersonateGroups, roles, destination.operator, false)
+	destination.operator = target.isOperator(cred)
+	destination.state, err = target.authorizeNamespace(clusterName, namespace, cred, roles, destination.operator, false)
 	if err != nil {
 		return nil, nil, authorization.ErrDenied
 	}

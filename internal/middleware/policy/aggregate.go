@@ -66,7 +66,7 @@ func eligibleNamespaces(target Target, cred auth.ClusterCredential, roles []stri
 	if target.Store == nil {
 		return nil, authorization.ErrUnavailable
 	}
-	states, synced := target.Store.Eligible(cred.ImpersonateUser, cred.ImpersonateGroups, roles)
+	states, synced := target.eligible(decision.cluster, cred, roles)
 	if !synced {
 		return nil, authorization.ErrUnavailable
 	}
@@ -88,7 +88,7 @@ func listAggregate(c *gin.Context, list client.ObjectList, target Target, cred a
 	if decision.operator {
 		states, synced = target.Store.OperatorEligible()
 	} else {
-		states, synced = target.Store.Eligible(cred.ImpersonateUser, cred.ImpersonateGroups, roles)
+		states, synced = target.eligible(decision.cluster, cred, roles)
 	}
 	if !synced {
 		return authorization.ErrUnavailable
@@ -182,7 +182,7 @@ func recheckAggregate(target Target, cred auth.ClusterCredential, roles []string
 	if decision.operator {
 		err = target.Store.CheckTarget(original.Namespace.Name)
 	} else {
-		state, err = target.Store.Authorize(original.Namespace.Name, cred.ImpersonateUser, cred.ImpersonateGroups, roles)
+		state, err = target.authorize(decision.cluster, original.Namespace.Name, cred, roles)
 	}
 	if state.Reason == authorization.CacheNotReady {
 		return false, authorization.ErrUnavailable
