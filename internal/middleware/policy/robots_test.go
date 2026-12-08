@@ -18,6 +18,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/robottoken"
 	"github.com/dana-team/capp-backend/internal/testutil"
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -308,4 +309,42 @@ func TestRobotAudit(t *testing.T) {
 	require.Equal(t, "robot", fields["authProvider"])
 	require.Equal(t, "robot:c1", fields["identityAuthority"])
 	require.Equal(t, "allowed", fields["outcome"])
+}
+
+func robotAuthCounts(t *testing.T) map[string]float64 {
+	t.Helper()
+	families, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	counts := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != "capp_backend_robot_auth_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "result" {
+					counts[label.GetValue()] = metric.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return counts
+}
+
+func TestRobotAuthMetric(t *testing.T) {
+	const path = "/api/v1/clusters/c1/namespaces/team-a/configmaps/x"
+	running, token := robotStore(t, robotFixture{}, true)
+	expired, expiredToken := robotStore(t, robotFixture{expiresAt: time.Now().Add(-time.Minute)}, true)
+	unsynced, unsyncedToken := robotStore(t, robotFixture{}, false)
+	before := robotAuthCounts(t)
+	for _, tc := range []struct {
+		robots *authorization.RobotStore
+		token  string
+	}{{running, token}, {running, "capp_rbt_bad"}, {expired, expiredToken}, {unsynced, unsyncedToken}} {
+		bearer(robotRouter(t, noUpstream(t), config.AuthModeLDAP, tc.robots, nil, nil, zap.NewNop()), http.MethodGet, path, tc.token)
+	}
+	after := robotAuthCounts(t)
+	for _, result := range []string{"ok", "invalid", "expired", "unavailable"} {
+		require.InDelta(t, before[result]+1, after[result], 0, result)
+	}
 }
