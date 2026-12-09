@@ -27,9 +27,9 @@ The backend contract includes ImageBuild configuration, status, and automatic re
 2. The ImageBuild API validates the request, checks authorization, derives the build cluster from the source Capp's placement, and persists the ImageBuild intent and Capp association.
 3. The backend configures the ImageBuild custom resource beside the source Capp without copying secret contents.
 4. The ImageBuild Operator automatically executes and, when configured, rebuilds from source changes using the platform-provided disconnected inputs.
-5. The ImageBuild API observes ImageBuild status and exposes conditions, build references, the successful output-image reference, and on-commit state when provided.
+5. The ImageBuild API observes ImageBuild status and exposes conditions, build references, the successful output-image reference, and on-push state when provided.
 6. The Capp API associates the successful output image with the source Capp deployment path; a tracked Capp resolves the registry tag locally and applies its configured rollout behavior.
-7. If a build fails, the backend exposes the failure; a later spec change or configured on-commit event may cause a new operator-managed build. Failover to another cluster is not part of this phase.
+7. If a build fails, the backend exposes the failure; a later spec change or configured on-push event may cause a new operator-managed build. Failover to another cluster is not part of this phase.
 8. An authorized delete explicitly removes an ImageBuild; removing or replacing its Capp association does not delete it, and retention-managed history or published artifacts remain governed by the retention policy.
 
 ## Key decisions
@@ -71,7 +71,7 @@ Invalid source/build-mode combinations, unauthorized operations, missing require
 
 ## Follow-up
 
-Support migration of `OnCommit` ImageBuilds only after the ImageBuild Operator provides a pause or disable operation. Until then, migration is limited to non-`OnCommit` ImageBuilds with a terminal source build; migration creates a new destination build and does not allow concurrent builders for the shared output image.
+Support migration of `OnPush` ImageBuilds only after the ImageBuild Operator provides a pause or disable operation. Until then, migration is limited to non-`OnPush` ImageBuilds with a terminal source build; migration creates a new destination build and does not allow concurrent builders for the shared output image.
 
 ## Assumptions
 

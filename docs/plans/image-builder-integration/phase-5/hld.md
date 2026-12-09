@@ -2,7 +2,7 @@
 
 ## Goal and scope
 
-Enable the Image Builder Operator to publish each Git-tagged source release under a distinct output image tag that the existing Capp SemVer image tracker can discover. Builds can be triggered by Git webhooks or authorized user requests, with publication governed by the ImageBuild output mode. This phase changes Image Builder Operator publishing behavior; it does not change Container App Operator image-updater behavior.
+Enable ImageBuild to publish ordinary builds to a configured image tag and release builds to distinct tags supplied by Git release events or explicit rebuild requests. Capp's existing SemVer image tracker can discover release tags. This phase changes Image Builder Operator publishing behavior; it does not change Container App Operator image-updater behavior.
 
 **References:** [delivery plan](../plan.md) — Phase 5, *Image Builder Operator rebuild tags*; [requirements](../requirements.md); [research](../research.md); [Phase 1 HLD](../phase-1/hld.md#architecture); [Phase 1 image tracking contract](../phase-1/lld.md#image-update-configuration)
 
@@ -12,51 +12,65 @@ Enable the Image Builder Operator to publish each Git-tagged source release unde
 
 | Component | Responsibility | Boundary |
 |-----------|----------------|----------|
-| Git repository and GitHub or GitLab webhook | Supplies versioned source revisions. A pushed SemVer tag identifies the source commit and triggers one release build. | Source version is authored and governed in Git; the provider-specific webhook provides the tag ref and commit SHA. |
-| Image Builder Operator webhook handler | Accepts tag push events for the configured repository, matches the configured source, and records the tagged ref and commit for reconciliation. | Does not infer a SemVer version from a branch name or invent version numbers. |
-| ImageBuild controller and build strategy | Builds the source commit selected by the Git tag and publishes the image to the configured repository using the tag name. | Owns build execution and publication; does not alter Capp configuration or rollout behavior. |
-| Container App Operator image tracker | Discovers the new output tag by the configured SemVer range and optional prefix, resolves it to a digest, and applies existing rollout behavior. | Remains unchanged; consumes published registry tags and does not know about Git webhooks or builds. |
-| Container registry | Stores each versioned build as a distinct tag and serves tags and manifests to Capp clusters. | Cross-cluster artifact distribution boundary. |
+| Git repository and GitHub or GitLab webhook | Supplies branch commits and release tag refs. A release tag identifies the source commit and output tag. | Source version is authored and governed in Git; the provider webhook supplies the ref and commit SHA. |
+| Image Builder Operator webhook handler | Authenticates push events, matches the configured repository and source policy, and records matching branch or tag events for reconciliation. | Does not infer release versions from branch names or invent version numbers. |
+| ImageBuild controller and build strategy | Selects source revision and output tag from the build trigger, builds, and publishes to the configured image repository. | Owns build execution and publication; does not alter Capp configuration or rollout behavior. |
+| Container App Operator image tracker | Discovers output tags by configured SemVer range and optional prefix, resolves a selected tag to a digest, and applies existing rollout behavior. | Remains unchanged; consumes published registry tags and does not know about Git webhooks or builds. |
+| Container registry | Stores tagged image manifests and serves tags and digests to Capp clusters. | Cross-cluster artifact distribution boundary. |
+
+### Output tag contract
+
+`spec.output.image` identifies the image repository and the default tag for ordinary builds. It must include a valid tag; digest-only references are not writable build targets. Each build publishes exactly one output tag in that repository:
+
+| Build trigger | Source revision | Output tag |
+|---|---|---|
+| Build-input spec change | Configured Git revision | Tag from `spec.output.image` |
+| Matching branch push | Commit from the branch event | Tag from `spec.output.image` |
+| Git release-tag push | Commit from the tag event | Git tag name |
+| On-demand rebuild request | Configured Git revision | Requested tag, or the tag from `spec.output.image` when the request omits one |
+
+A trigger-supplied tag selects the tag for that build; it never changes the configured default in the spec. If it differs from the configured tag, it publishes a separate image reference. If it is the same tag, it targets that same reference and registry policy determines whether replacement is allowed. For example, with `spec.output.image: registry.example.com/team/app:dev`, a branch build publishes `:dev`, a Git tag push for `v1.2.3` publishes `:v1.2.3`, and an on-demand request for `v2.0.0` publishes `:v2.0.0`.
+
+Tags are registry pointers and may be mutable. Treat the configured development tag as mutable. Release tags should be protected from replacement through registry-enforced immutable-tag policy where available. The operator cannot promise immutability across registries; if a release tag already exists and the registry permits replacement, the push or explicit rebuild may move that tag. The exact image produced by a successful build is recorded in status by its published reference and digest when available; deployments requiring a fixed artifact should use the digest.
 
 ### Main flow
 
-1. A source author commits a release change and creates a SemVer Git tag, for example `v1.2.3`.
-2. The author pushes that tag to the configured repository. GitHub sends a `push` event and GitLab sends a `Tag Push Hook`; each payload contains `ref: refs/tags/v1.2.3` and the target commit SHA.
-3. The Image Builder Operator authenticates the event, matches its repository and configured source revision policy, and schedules a build for the commit identified by the tag.
-4. The build strategy publishes the successful image to the configured output repository with tag `v1.2.3`, preserving earlier version tags.
-5. Each Capp image tracker polls the registry, applies its SemVer prefix and range, resolves the selected tag to a digest, and delegates deployment to existing Capp rollout behavior.
+1. The operator builds ordinary changes to the tag configured in `spec.output.image`.
+2. A source author creates and pushes a Git release tag, for example `v1.2.3`. GitHub or GitLab sends the tag ref and target commit SHA.
+3. The webhook handler authenticates the event, matches the configured repository, validates the tag, and records the event for reconciliation.
+4. The controller builds the event commit and publishes it to the configured repository under `v1.2.3`, separate from the ordinary-build tag.
+5. Capp image trackers poll the registry, apply their SemVer prefix and range, resolve a selected tag to a digest, and use existing rollout behavior.
 
 ## Key decisions
 
-### Use Git SemVer tags as release identity
+### Use the trigger to select a release tag
 
-The Git tag is the version source of truth. The operator uses its name as the output image tag and the referenced commit as build input. One tag push therefore represents one release build and one immutable-by-convention version name, without requiring a separate branch push or an operator-maintained version counter.
+Remove the output mode distinction. Branch and spec-change builds use the configured default tag; release webhooks use their Git tag; on-demand requests may name a tag or use the configured default. The tag is determined by the build trigger, not by a mode that changes webhook, reconciliation, and request behavior.
 
-**Tradeoff:** Rebuilding or moving an existing Git tag targets the same output tag and can replace its contents. Release tags must be governed as immutable, or the system must separately define how retagging is handled.
+### Keep ordinary and release references distinct
 
-### Publish distinct output tags per source release
+The configured output tag names the ordinary build stream (for example, `dev`). Release tags name additional outputs in the same repository (for example, `v1.2.3`). A release event whose tag equals the configured default tag is rejected without creating a build, so it cannot overwrite the ordinary build stream. Otherwise, the configured tag does not constrain the trigger-supplied release tag.
 
-Each distinct Git SemVer tag maps to its matching output tag in the configured repository. This keeps previous release tags available so Capp SemVer tracking can discover and select the highest compatible version. The Container App Operator remains unchanged.
+### Release immutability is a registry policy
 
-### Keep branch push behavior separate
-
-Branch pushes identify commits but do not provide a SemVer release version. This release-tag flow does not assign SemVer versions to ordinary branch builds. Any branch-build output policy must remain separately defined and must not overwrite release tags.
+The operator validates tags and records the resulting image but cannot guarantee registry-level immutability portably. Configure the registry to reject replacement of release tags. Where that is unavailable, repeated Git tag delivery or an on-demand rebuild can replace the image at that tag; document this limitation and use image digests for pinned deployments.
 
 ### Name webhook rebuilds by their trigger type
 
-The ImageBuild Operator currently calls its webhook rebuild mode `OnCommit`, but its webhook receives Git push events and Phase 5 uses both branch refs and tag refs. Rename the mode to `OnPush` as part of this phase and use output mode to select accepted refs: Configured accepts the configured branch, while Versioned accepts tag pushes. On-demand requests remain a separate trigger. This is an intentional API change; existing `OnCommit` values are not preserved because the operator has not shipped to production users.
+Rename the webhook rebuild mode from `OnCommit` to `OnPush`, and rename related API and status fields from `onCommit` to `onPush`. Both configured-branch pushes and Git release-tag pushes are push events. This is an intentional API change; existing `OnCommit` values are not preserved because the operator has not shipped to production users.
 
 ## Failure modes
 
-- Duplicate webhook delivery for the same tag and commit must not create conflicting output identities; it should converge on the same tag and source revision.
-- A tag push that retargets an existing version can replace the image behind that tag unless the operator or registry rejects it. The release policy should treat published Git tags as immutable.
-- Build, registry credential, or publication failures remain ImageBuild observations. Capp tracking continues to resolve the last successfully published matching tag and retains existing rollout behavior.
+- Duplicate webhook delivery for the same ref and commit must converge on one effective trigger.
+- A malformed, invalid, or non-container-compatible Git tag does not create a build.
+- A registry may reject a publish because a release tag is immutable or credentials are insufficient. The build reports failure and must not claim that the tag was published.
+- Where registry policy allows replacement, a repeated release tag or explicit rebuild can move the tag to a different image. The successful build's digest is the stable identity of the produced artifact.
+- Build or publication failures do not replace the last successful ImageBuild observation. Capp tracking continues to resolve available registry tags and retains existing rollout behavior.
 
 ## Assumptions
 
-- GitHub and GitLab tag push events are enabled and can reach the operator webhook endpoint.
-- The Image Builder Operator will be extended to accept tag push events from both providers; current repository behavior accepts provider push events but matches branch refs only.
-- The Image Builder Operator API will rename `OnCommit` rebuild configuration and related webhook-trigger state to `OnPush`; no `OnCommit` compatibility alias is required.
-- Users manage release tag naming and ensure tags intended for Capp SemVer tracking follow the configured SemVer range and prefix.
-- Capp image tracking is configured with a compatible SemVer range and prefix, and the deployment namespaces can read the output registry.
-- A source tag is the release boundary: one tag maps to one output tag; each new release requires a new Git tag.
+- GitHub and GitLab push webhooks are enabled and can reach the operator endpoint.
+- The Image Builder Operator accepts authenticated branch and tag push events from both providers.
+- Users configure an ordinary-build image tag in `spec.output.image` and manage release tag naming to fit the registry's container tag rules and Capp's SemVer range/prefix.
+- Registry credentials permit publishing ordinary and release tags to the configured repository; registry immutability is configured independently where supported.
+- Deployment namespaces can read the output registry, and Capp tracking is configured with a compatible SemVer range and prefix.

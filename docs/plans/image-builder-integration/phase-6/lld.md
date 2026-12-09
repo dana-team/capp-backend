@@ -15,11 +15,11 @@ Provide a namespaced ImageBuild backend resource linked to exactly one source Ca
 #### ImageBuild API resource contract
 
 - The API resource identifies the source Capp by same-cluster namespace/name and derives the build cluster from that Capp's placement; callers cannot select an alternate build cluster.
-- Build intent supports the operator's supported source/build modes, output image reference, source and registry credential Secret references, and automatic-rebuild configuration. Output references follow the [Phase 5 ImageBuild output policy](../phase-5/lld.md#imagebuild-output-policy); a digest is observed build output, not a writable target. Secret references are names only and are never expanded or returned as Secret data.
+- Build intent supports the operator's supported source/build modes, output image reference, source and registry credential Secret references, and automatic-rebuild configuration. Output references follow [Phase 5 output tag selection](../phase-5/lld.md#output-tag-selection); a digest is observed build output, not a writable target. Secret references are names only and are never expanded or returned as Secret data.
 - A create or update rejects missing source Capp references, unsupported mode combinations, invalid output references, missing required credential references, or a second active builder for the same output publication boundary before a Kubernetes write.
 - PUT is full replacement for durable ImageBuild intent; omitted optional fields are cleared according to the API's existing JSON semantics.
 - DELETE explicitly removes the authorized ImageBuild resource; removing or replacing a Capp association does not delete the ImageBuild.
-- Reads expose non-sensitive configuration, `status.conditions`, `status.buildRef`, `status.lastBuildRunRef`, `status.buildRunCounter`, `status.latestImage`, and `status.onCommit` when present. Build status is observation and is not persisted as desired state.
+- Reads expose non-sensitive configuration, `status.conditions`, `status.buildRef`, `status.lastBuildRunRef`, `status.buildRunCounter`, `status.latestImage`, and `status.onPush` when present. Build status is observation and is not persisted as desired state.
 - Build failure, dependency failure, trust failure, and credential failure are returned as ImageBuild observations; backend operation failures remain ordinary API errors.
 
 #### ImageBuild API resource acceptance cases
@@ -88,7 +88,7 @@ Apply the existing namespaced resource authorization and caller cluster credenti
 
 ## Assumptions
 
-- The pinned ImageBuild Operator API remains the authoritative schema for configuration, conditions, successful output, and on-commit rebuild state. It does not provide explicit retry, cancellation, or history contracts in this phase.
+- The pinned ImageBuild Operator API remains the authoritative schema for configuration, conditions, successful output, and on-push rebuild state. It does not provide explicit retry, cancellation, or history contracts in this phase.
 - The existing `internal/resources/namespaced/capps` handlers, `pkg/api/capps` DTO conventions, `internal/resources/tracking.Tracker`, and `cluster.ClusterManager` are the extension points for association, desired state, authorization, and placement.
 - The ImageBuild resource is namespaced beside the source Capp and has one backend owner for its output publication boundary.
 - Logs, explicit retry, cancellation, and build-history reconstruction remain out of scope for Phase 6 and require future operator/API support if requested.
