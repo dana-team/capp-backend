@@ -81,6 +81,7 @@ Here `C` is `/api/v1/clusters/:cluster` and `N` is `C/namespaces/:namespace`.
 
 | API | Backend-policy authority |
 |---|---|
+| GET `/api/v1/auth/whoami` | Any verified identity; needs no assignment. Passthrough has no shared identity and returns 501 `NOT_SUPPORTED` |
 | GET cluster/namespace discovery | Eligible viewer/editor namespaces, or operator administrative discovery |
 | GET `N` | Eligible viewer/editor or configured operator |
 | POST `C/namespaces`; PUT/PATCH/DELETE `N` | Configured operator only |
@@ -240,7 +241,7 @@ After initial synchronization, invalid/missing policy, unmanaged/terminating/abs
 
 LDAP account/group changes affect newly issued JWTs; existing JWT identities remain valid until expiry or signing-key withdrawal. OpenShift identity changes remain subject to its review cache lifetime; passthrough reviews each request.
 
-Authorization and namespace-administration audits identify verified caller, operation, target, outcome and policy identity/revision, plus `authProvider` and `identityAuthority` (the trusted reviewer endpoint or LDAP issuer). The existing `authority` field still describes policy/operator authorization. Discovery and migration attribute each principal to its own target; failed verification supplies no invented caller. Authority URLs exclude credentials, query strings and fragments. Never log bearer headers, TokenReview bodies, raw reviewer diagnostics, policies or Secret payloads.
+Authorization and namespace-administration audits identify verified caller, operation, target, outcome and policy identity/revision, plus `authProvider` and `identityAuthority` (the trusted reviewer endpoint or LDAP issuer). The existing `authority` field still describes policy/operator authorization; routes that need only a verified identity, such as `whoami`, record `identity`. Discovery and migration attribute each principal to its own target; failed verification supplies no invented caller. Authority URLs exclude credentials, query strings and fragments. Never log bearer headers, TokenReview bodies, raw reviewer diagnostics, policies or Secret payloads.
 
 ## Provider adoption and qualification
 

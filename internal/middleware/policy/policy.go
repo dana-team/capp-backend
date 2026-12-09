@@ -37,6 +37,7 @@ const (
 	auditAuthorityOperator = "operator"
 	auditAuthorityPolicy   = "policy"
 	auditAuthorityDeferred = "deferred"
+	auditAuthorityIdentity = "identity"
 	auditAuthorityNone     = "none"
 )
 
@@ -121,8 +122,7 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 		cred := decision.identity
 		caller = cred.ImpersonateUser
 		clusterName := decision.cluster
-		if rule.Category == Denied {
-			respondPolicyError(c, authorization.ErrDenied)
+		if finishedWithoutTarget(c, rule.Category, decision, sharedIdentity, &outcome) {
 			return
 		}
 
@@ -215,6 +215,29 @@ func New(authMgr auth.AuthManager, authMode string, clusterMgr cluster.ClusterMa
 		outcome = auditOutcomeAllowed
 		c.Next()
 	}
+}
+
+// finishedWithoutTarget settles the rules that need no cluster or namespace:
+// Denied refuses, and Authenticated proceeds on the verified identity alone.
+// A provider without a shared identity (passthrough) has no single caller to
+// act for on an Authenticated route, so it answers 501 and stays audited as
+// denied. It returns whether the request is settled.
+func finishedWithoutTarget(c *gin.Context, category Category, decision policyDecision, sharedIdentity bool, outcome *string) bool {
+	switch category {
+	case Denied:
+		respondPolicyError(c, authorization.ErrDenied)
+		return true
+	case Authenticated:
+		if !sharedIdentity {
+			apierrors.Respond(c, apierrors.NewNotSupported(decision.route))
+			return true
+		}
+		c.Set(string(policyDecisionKey), decision)
+		*outcome = auditOutcomeAllowed
+		c.Next()
+		return true
+	}
+	return false
 }
 
 func (d policyDecision) isGlobalDiscovery() bool {
@@ -479,6 +502,8 @@ func auditPolicy(logger *zap.Logger, caller string, decision policyDecision, out
 			}
 		case Discovery, Aggregate:
 			authority = auditAuthorityDeferred
+		case Authenticated:
+			authority = auditAuthorityIdentity
 		}
 	}
 	logger.Info("authorization decision",

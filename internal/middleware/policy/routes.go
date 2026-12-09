@@ -21,6 +21,9 @@ const (
 	Migration      Category = "migration"
 	Denied         Category = "denied"
 	Administration Category = "administration"
+	// Authenticated routes need a verified identity and nothing else: no
+	// cluster, namespace or role.
+	Authenticated Category = "authenticated"
 )
 
 // Rule declares the roles accepted by one API operation.
@@ -68,6 +71,7 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 	for _, path := range []string{"/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/openshift/callback"} {
 		declarations = append(declarations, declaration{method: http.MethodPost, path: path, rule: Rule{Category: Public}})
 	}
+	declarations = append(declarations, declaration{method: http.MethodGet, path: "/api/v1/auth/whoami", rule: Rule{Category: Authenticated}})
 	for _, path := range []string{"/api/v1/clusters", clusterPath, namespaceCollectionPath} {
 		declarations = append(declarations, declaration{method: http.MethodGet, path: path, rule: Rule{Category: Discovery, AllowedRoles: read.AllowedRoles}})
 	}
