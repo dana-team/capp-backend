@@ -2,7 +2,7 @@
 
 ## Goal and scope
 
-Define the backend resource and persistence contracts for configuring, observing, and associating one ImageBuild with a source Capp. The backend validates intent, selects the source Capp's cluster, writes the ImageBuild custom resource, and exposes operator observations. It does not execute builds, provide explicit retry or cancellation actions, provision credentials or platform infrastructure, perform preflight checks, expose logs, or implement cross-cluster ImageBuild failover.
+Define the backend resource and persistence contracts for configuring and observing a namespaced ImageBuild independently of Capp resources. The API route selects the target cluster and namespace; the payload contains no Capp reference. The backend validates intent, writes the ImageBuild custom resource, exposes operator observations, and accepts an authorized on-demand rebuild request through the operator's supported request mechanism. It does not execute builds, implement trigger queues/deduplication, provide cancellation, provision credentials or platform infrastructure, perform preflight checks, expose logs, or implement automatic cross-cluster ImageBuild failover.
 
 **Delivery phase:** [Image builder integration delivery plan](../plan.md) — 6: Backend ImageBuild integration
 
@@ -10,72 +10,74 @@ Define the backend resource and persistence contracts for configuring, observing
 
 ### ImageBuild API resource
 
-Provide a namespaced ImageBuild backend resource linked to exactly one source Capp. Create, full-replacement update, get, list, and delete operate through the existing namespaced authorization and cluster-client boundaries. The response distinguishes desired configuration from read-only operator observation.
+Provide a namespaced ImageBuild backend resource independent of any Capp. The API route identifies the target cluster and namespace, while the resource name identifies the ImageBuild. Create, full-replacement update, get, list, and delete operate through the existing namespace authorization and cluster-client boundaries. The response distinguishes desired configuration from read-only operator observation.
 
 #### ImageBuild API resource contract
 
-- The API resource identifies the source Capp by same-cluster namespace/name and derives the build cluster from that Capp's placement; callers cannot select an alternate build cluster.
-- Build intent supports the operator's supported source/build modes, output image reference, source and registry credential Secret references, and automatic-rebuild configuration. Output references follow [Phase 5 output tag selection](../phase-5/lld.md#output-tag-selection); a digest is observed build output, not a writable target. Secret references are names only and are never expanded or returned as Secret data.
-- A create or update rejects missing source Capp references, unsupported mode combinations, invalid output references, missing required credential references, or a second active builder for the same output publication boundary before a Kubernetes write.
+- The route supplies the cluster and namespace for the ImageBuild; callers do not provide a Capp reference in the payload, and the backend does not derive placement from a Capp.
+- Build intent supports the operator's supported source/build modes, writable output image reference including a valid default tag, source and registry credential Secret references, and `OnPush` configuration. Output references follow [Phase 5 output tag selection](../phase-5/lld.md#output-tag-selection); a digest is observed build output, not a writable target. Secret references are names only and are never expanded or returned as Secret data.
+- A create or update rejects unsupported mode combinations, invalid output references, missing required credential references, or a second active builder for the same configured output repository/publication boundary before a Kubernetes write. Multiple trigger tags within one ImageBuild may target the same tag; registry policy determines whether replacement succeeds.
+- The authorized rebuild action submits the Phase 5 rebuild-request annotation to the ImageBuild resource. The backend validates a supplied tag and reports request-write failures; it does not track the annotation after the operator durably records it as pending.
 - PUT is full replacement for durable ImageBuild intent; omitted optional fields are cleared according to the API's existing JSON semantics.
-- DELETE explicitly removes the authorized ImageBuild resource; removing or replacing a Capp association does not delete the ImageBuild.
-- Reads expose non-sensitive configuration, `status.conditions`, `status.buildRef`, `status.lastBuildRunRef`, `status.buildRunCounter`, `status.latestImage`, and `status.onPush` when present. Build status is observation and is not persisted as desired state.
+- DELETE explicitly removes the authorized ImageBuild resource; Capp lifecycle operations do not delete it.
+- Reads expose non-sensitive configuration, `status.conditions`, `status.buildRef`, `status.lastBuildRunRef`, `status.buildRunCounter`, `status.latestImage`, and `status.onPush` when present. Build status, webhook pending/completed-event state, deduplication keys, counters, and rebuild-request annotations are operator-owned transient state and are not persisted as backend desired state.
 - Build failure, dependency failure, trust failure, and credential failure are returned as ImageBuild observations; backend operation failures remain ordinary API errors.
 
 #### ImageBuild API resource acceptance cases
 
-- An authorized create writes one ImageBuild beside the source Capp and returns accepted desired state even while the operator has not started the build.
-- A source Capp in another cluster is rejected when the request attempts to place or reference an ImageBuild there.
-- Invalid source/build-mode or credential-reference combinations fail without creating or updating an ImageBuild.
+- An authorized create writes one ImageBuild in the cluster and namespace addressed by the route and returns accepted desired state even while the operator has not started the build.
+- The request payload contains no Capp reference; changing or removing Capps does not affect ImageBuild creation or placement.
+- Invalid build-mode or credential-reference combinations fail without creating or updating an ImageBuild.
 - A read returns the operator's condition observations, build references, counter, and latest successful image without exposing Secret contents.
-- Two active ImageBuild intents targeting the same output image cannot both be accepted.
+- Two active ImageBuild intents targeting the same configured output repository cannot both be accepted; one ImageBuild may publish different valid tags and may republish the same tag when registry policy allows it.
+- An authorized on-demand request submits a valid optional tag; an omitted or empty tag uses the configured default, and invalid tags fail without creating a build request.
 - An authorized delete removes the selected ImageBuild while retaining any history or published artifacts covered by the configured retention policy.
-- Existing Capp routes and static/tracked image behavior remain compatible when no ImageBuild association is supplied.
+- Existing Capp routes and static/tracked image behavior remain independent; a Capp consumes output by its configured registry image reference without an ImageBuild association.
 
-### Capp association and successful-image deployment
+### Independent Capp image consumption
 
-Associate ImageBuild intent with the source Capp while preserving the existing Capp image deployment path. A successful build publishes to the configured registry; the backend exposes the output relationship, and Capp image tracking performs local resolution and rollout.
+Keep Capp deployment independent from ImageBuild lifecycle. A successful build publishes to the configured registry; users configure a Capp with the registry image reference, and existing Capp image tracking performs local resolution and rollout.
 
-#### Capp association and successful-image deployment contract
+#### Independent Capp image-consumption contract
 
-- The source Capp stores only the ImageBuild association and deployment-facing output-image configuration required by the existing static-image or registry-tracking path; it does not copy ImageBuild status into Capp rollout status.
-- A successful output reference is usable by Capps in other supported clusters through the registry; those clusters do not create ImageBuild resources.
+- A Capp stores only its existing deployment-facing image configuration; it does not store an ImageBuild association or copy ImageBuild status into Capp rollout status.
+- A successful output reference is usable by Capps in any supported clusters through the registry; those clusters do not need to access or create the ImageBuild resource.
 - Registry reachability, credentials, digest resolution, and rollout results remain independent observations and are not converted into ImageBuild success.
-- Removing or replacing the association never deletes the ImageBuild; deletion is available only through the explicit authorized ImageBuild delete operation.
+- Updating or deleting a Capp never changes the ImageBuild; deletion is available only through the explicit authorized ImageBuild delete operation.
 
-#### Capp association and successful-image deployment acceptance cases
+#### Independent Capp image-consumption acceptance cases
 
-- A successful ImageBuild exposes the output reference and the source Capp can deploy it through existing image behavior.
+- A successful ImageBuild publishes an output reference that a Capp can independently configure through existing image behavior.
 - A registry or rollout failure is visible independently from successful build status.
 - A Capp in another cluster can consume the published image without a duplicate ImageBuild.
-- Replacing or removing an association cannot cause an unrelated ImageBuild to publish or be deleted unexpectedly.
+- Updating or deleting a Capp cannot cause an ImageBuild to publish or be deleted unexpectedly.
 
 ### Desired-state recovery, rollback, and migration
 
-Persist recoverable ImageBuild intent and the Capp association using the existing desired-state, revision, rollback, and migration boundaries.
+Persist recoverable ImageBuild intent using the existing desired-state, rollback, and migration boundaries. Capp desired state independently preserves its image configuration.
 
 #### Desired-state recovery, rollback, and migration contract
 
-- Desired state records ImageBuild configuration, source Capp association, output publication intent, and safe Secret references; it excludes current ImageBuild status and BuildRun observation fields.
-- Revision rollback restores intent and association, then lets the target cluster establish fresh ImageBuild observation; it does not restore stale success or failure status.
-- Migration preserves the association only when the source Capp remains on its original build cluster; it does not silently move or fail over the ImageBuild.
-- User-managed credential Secrets are referenced but not copied; backend-managed dependencies follow the existing Capp migration ownership rules.
+- Desired state records ImageBuild configuration, selected cluster/namespace identity, output publication intent, and safe Secret references; it excludes current ImageBuild status and BuildRun observation fields.
+- Rollback restores ImageBuild intent in its selected cluster/namespace and lets the operator establish fresh observation; it does not restore stale success or failure status.
+- ImageBuild migration is explicit and independent of Capp migration. It does not silently move or fail over the resource; pending webhook events, completed-event deduplication history, and rebuild-request annotations are not copied or replayed.
+- User-managed credential Secrets are referenced but not copied; backend-managed dependencies follow their existing ownership rules. Capp migration independently preserves the Capp's registry image configuration.
 - A desired-state recording failure does not undo a successful cluster write and is reported through the existing warning contract.
 
 #### Desired-state recovery, rollback, and migration acceptance cases
 
-- Backup and rollback retain build configuration and safe references while omitting status and history.
-- Migration to a different deployment cluster does not create a second builder and reports the original build-cluster constraint.
+- Backup and rollback retain build configuration and safe references while omitting operator status, webhook queue/deduplication state, and rebuild-request annotations; restoration does not replay old triggers.
+- Moving a Capp to another cluster does not create or move an ImageBuild; the Capp continues consuming its configured registry reference. Explicit ImageBuild migration reports its own source-cluster constraint.
 - Restoring after loss of the original ImageBuild permits a fresh operator observation without presenting the old attempt as current.
 - A failed desired-state recording leaves the requested ImageBuild operation intact and returns a warning.
 
 ### Authorization and sensitive-data boundary
 
-Apply the existing namespaced resource authorization and caller cluster credential flow to ImageBuild reads, writes, actions, and associated Capp operations.
+Apply the existing resource authorization and cluster-client boundary to ImageBuild reads, writes, and actions in the route-selected cluster and namespace. Capp operations retain independent authorization and do not trigger ImageBuild operations.
 
 #### Authorization and sensitive-data boundary contract
 
-- Every ImageBuild operation is authorized against the source Capp namespace and resource, including list filtering and lifecycle actions.
+- Every ImageBuild operation is authorized against the route-selected namespace, including list filtering and lifecycle actions; no Capp lookup is needed for authorization.
 - Kubernetes access uses the caller's existing cluster credential and configured cluster client; the backend does not use a server-owned credential to bypass authorization.
 - Secret names may appear where required to describe intent, but Secret values, tokens, generated credentials, and unrelated resource details never appear in responses, errors, history, or logs.
 - Platform CA trust, mirrors, strategies, builders, and runtime dependencies are referenced as prerequisites and are neither provisioned nor validated by this phase.
@@ -88,7 +90,7 @@ Apply the existing namespaced resource authorization and caller cluster credenti
 
 ## Assumptions
 
-- The pinned ImageBuild Operator API remains the authoritative schema for configuration, conditions, successful output, and on-push rebuild state. It does not provide explicit retry, cancellation, or history contracts in this phase.
-- The existing `internal/resources/namespaced/capps` handlers, `pkg/api/capps` DTO conventions, `internal/resources/tracking.Tracker`, and `cluster.ClusterManager` are the extension points for association, desired state, authorization, and placement.
-- The ImageBuild resource is namespaced beside the source Capp and has one backend owner for its output publication boundary.
-- Logs, explicit retry, cancellation, and build-history reconstruction remain out of scope for Phase 6 and require future operator/API support if requested.
+- The pinned ImageBuild Operator API remains the authoritative schema for configuration, conditions, successful output, on-push state, and the rebuild-request annotation contract. Phase 5 defines branch/tag webhook handling, tag selection, and operator-owned deduplication/queue semantics; the backend does not duplicate these mechanisms.
+- The existing namespaced resource handlers, desired-state tracking, authorization, and cluster manager are the extension points for ImageBuild lifecycle and placement. Capp image tracking remains an independent consumer of registry references.
+- The ImageBuild resource is namespaced in the route-selected cluster and has one backend owner for its output publication boundary.
+- Logs, cancellation, and build-history reconstruction remain out of scope for Phase 6 and require future operator/API support if requested. The authorized on-demand rebuild request is supported as a trigger request, not as a retry/cancel/history API.
