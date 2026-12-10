@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/dana-team/capp-backend/internal/resources/clientlabels"
+
 	"github.com/dana-team/capp-backend/internal/apierrors"
 	"github.com/dana-team/capp-backend/internal/cluster"
 	"github.com/dana-team/capp-backend/internal/config"
@@ -124,13 +126,21 @@ func (h *Handler) list(c *gin.Context) {
 	}
 	namespace := c.Param("namespace")
 
+	sel, ok := clientlabels.Selector(c)
+	if !ok {
+		return
+	}
 	var cappList cappv1alpha1.CappList
-	if err := k8sClient.List(c.Request.Context(), &cappList, client.InNamespace(namespace)); err != nil {
+	if err := k8sClient.List(c.Request.Context(), &cappList, client.InNamespace(namespace), clientlabels.ListOption(nil, sel)); err != nil {
 		apierrors.Respond(c, err)
 		return
 	}
 
 	drifts, missing := h.tracker.InspectList(c, desiredstate.KindCapp, namespace, tracking.Objects(cappList.Items))
+	if sel != nil {
+		// The selector leaves Capps out on purpose: none of them is missing.
+		missing = nil
+	}
 	h.respondList(c, cappList, drifts, missing)
 }
 

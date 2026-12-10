@@ -21,6 +21,7 @@ func fullCappRequest() CappRequest {
 	canary, full := int64(10), int64(100)
 	return CappRequest{
 		Name:          "roundtrip-app",
+		Labels:        map[string]string{"studio.rcs.dana.io/app": "roundtrip"},
 		State:         "enabled",
 		Image:         "nginx:1.25",
 		ContainerName: "web",
@@ -83,6 +84,7 @@ func TestConvertCoverage(t *testing.T) {
 	t.Run("ToK8s", func(t *testing.T) {
 		assert.Equal(t, req.Name, capp.Name, "Name not written by ToK8s")
 		assert.Equal(t, req.State, capp.Spec.State, "State not written by ToK8s")
+		assert.Equal(t, req.Labels, capp.Labels, "Labels not written by ToK8s")
 		c := capp.Spec.ConfigurationSpec.Template.Spec.Containers[0]
 		assert.Equal(t, req.Image, c.Image, "Image not written by ToK8s")
 		assert.Equal(t, req.ContainerName, c.Name, "ContainerName not written by ToK8s")
