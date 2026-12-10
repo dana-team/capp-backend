@@ -34,24 +34,11 @@
 
 - The backend maps the pinned operator schema for source, supported build modes, output, credential references, and `OnPush` configuration without provisioning, expanding, or validating platform build infrastructure. Phase 5 trigger rules determine source revision and effective output tag; trigger tags do not mutate the configured default.
 - An authorized rebuild request writes the supported rebuild-request annotation, with an optional validated image tag; empty/omitted uses the configured default. Request annotations are removed only by operator lifecycle and are not persisted as durable backend intent.
-- Capp resources have no ImageBuild association; they independently configure the published registry image through existing image behavior. Within one ImageBuild, same-tag triggers follow Phase 5 registry replacement behavior.
+- Capps consume published output through existing static-image or registry-tracking configuration, including from another supported cluster; Capp lifecycle does not create, move, publish, or delete an ImageBuild, and registry and rollout observations remain Capp-owned. Within one ImageBuild, same-tag triggers follow Phase 5 registry replacement behavior.
 - Updating ImageBuild intent preserves one active builder per configured output repository and leaves unrelated ImageBuild ownership unchanged.
 - Focused integration tests prove automatic-rebuild configuration, on-demand request validation, Capp independence, duplicate configured-output handling, and independent operator observation/error mapping.
 
-### T03 — Publish successful output through existing Capp image deployment
-
-**Problem:** Users need to consume a successful ImageBuild output through existing static-image or registry-tracking deployment paths without coupling Capp lifecycle to ImageBuild lifecycle.
-
-**Outcome:** Expose the successful output relationship to Capp deployment while preserving local image resolution, credentials, rollout ownership, and independent registry/deployment observations.
-
-**Done when:**
-
-- A successful output reference can be configured independently on Capps in any supported cluster through the existing static-image or registry-tracking path; deployment does not create another ImageBuild resource.
-- Registry reachability, credential, digest-resolution, and rollout results remain separate observations and cannot turn an ImageBuild failure or success into an unrelated Capp rollout state.
-- Capp create, update, migration, or deletion cannot publish, move, or delete an ImageBuild.
-- Focused tests cover independent successful output consumption, cross-cluster use, registry/rollout failure separation, and Capp/ImageBuild lifecycle independence.
-
-### T04 — Preserve intent through desired state, rollback, migration, and authorization
+### T03 — Preserve intent through desired state, rollback, migration, and authorization
 
 **Problem:** ImageBuild configuration would be lost or made unsafe across backup, rollback, migration, and authorization paths unless it uses the existing desired-state boundaries and sensitive-data rules.
 
