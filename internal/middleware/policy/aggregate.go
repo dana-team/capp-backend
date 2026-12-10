@@ -180,7 +180,7 @@ func recheckAggregate(target Target, cred auth.ClusterCredential, roles []string
 	state := original
 	var err error
 	if decision.operator {
-		err = target.Store.CheckTarget(original.Namespace.Name)
+		state, err = target.Store.AuthorizeOperator(original.Namespace.Name, cred.ImpersonateUser)
 	} else {
 		state, err = target.Store.Authorize(original.Namespace.Name, cred.ImpersonateUser, cred.ImpersonateGroups, roles)
 	}
@@ -188,7 +188,10 @@ func recheckAggregate(target Target, cred auth.ClusterCredential, roles []string
 		return false, authorization.ErrUnavailable
 	}
 	allowed := err == nil && decision.namespaceAllowed(original.Namespace.Name) &&
-		state.Namespace.UID == original.Namespace.UID && state.PolicyUID == original.PolicyUID
+		state.Namespace.UID == original.Namespace.UID
+	if !decision.operator {
+		allowed = allowed && state.PolicyUID == original.PolicyUID
+	}
 	decision.namespace, decision.state = original.Namespace.Name, state
 	decision.category = Namespace
 	outcome := auditOutcomeDenied
