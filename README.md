@@ -336,6 +336,17 @@ The full OpenAPI 3.1 spec is embedded in the binary and served at runtime:
 | `GET` | `/readyz` | — | Readiness probe (≥1 healthy cluster; backend-policy also requires its initial policy/namespace sync) |
 | `GET` | `/metrics` | — | Prometheus metrics (if enabled) |
 
+### Client labels
+
+Clients can label the Capps, Functions, Secrets and ConfigMaps they write, and find them again by label. RCS Studio uses this to mark each object of an app it publishes with `studio.rcs.dana.io/app: <app>`, so the console can link an object to its app and list an app's objects.
+
+- **Writing:** create and update requests take `labels`, with keys under `studio.rcs.dana.io/` only. Any other key is refused with 400: labels such as `dana.io/capp-managed` belong to the API and the platform.
+- **Updating:** an update without `labels` keeps the object's labels, so clients that do not know about them leave them alone. An update with `labels` replaces the labels under the prefix; `{}` removes them.
+- **Rollouts:** a label change is a write like any other. On a Capp, the operator copies labels to its revisions, so the change rolls out a new revision. On a Secret or ConfigMap, it restarts the Capps that opted in to restarts on change.
+- **Reading:** the namespaced list endpoints of the four kinds take `?labelSelector=` in Kubernetes syntax, for example `?labelSelector=studio.rcs.dana.io/app=tickets`. With a selector, `missing` is not reported, because the selector leaves objects out on purpose.
+
+The prefixes are `common.ClientLabelPrefixes` in `pkg/api/common`.
+
 ### Pulling images from a private registry
 
 A Capp can reference image pull secrets by name through `imagePullSecrets`. The backend writes them to the Capp's pod spec (`spec.configurationSpec.template.spec.imagePullSecrets`).
@@ -621,6 +632,7 @@ internal/
 ├── resources/      # Resource handler registry
 │   ├── cluster/
 │   │   └── namespaces/  # Namespace list + create handler
+│   ├── clientlabels/    # Labels clients may set (studio.rcs.dana.io/*) and ?labelSelector= on lists
 │   ├── tracking/        # Connects handlers to desired state: drift on reads, revert, accept, adopt
 │   └── namespaced/
 │       ├── capps/       # Capp CRUD and migrate handler

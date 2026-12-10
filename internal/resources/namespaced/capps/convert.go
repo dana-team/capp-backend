@@ -5,9 +5,12 @@ package capps
 // is contained here — changing the K8s schema only requires updating this file.
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/dana-team/capp-backend/internal/resources/clientlabels"
 
 	"github.com/dana-team/capp-backend/internal/config"
 	"github.com/dana-team/capp-backend/internal/resources/consts"
@@ -33,7 +36,7 @@ import (
 // live object and sets it before calling Update.
 func ToK8s(req CappRequest, existing *cappv1alpha1.Capp, namespace string, sizes config.CappSizes) (*cappv1alpha1.Capp, error) {
 	imageUpdate, err := imageUpdateToK8s(req)
-	if err != nil {
+	if err = errors.Join(err, clientlabels.Validate(req.Labels)); err != nil {
 		return nil, err
 	}
 
@@ -67,6 +70,8 @@ func ToK8s(req CappRequest, existing *cappv1alpha1.Capp, namespace string, sizes
 		capp.Namespace = namespace
 		capp.Spec = *existing.Spec.DeepCopy()
 	}
+
+	capp.Labels = clientlabels.Apply(capp.Labels, req.Labels)
 
 	setReloadOnBoundResourceChange(capp, req.ReloadOnBoundResourceChange)
 

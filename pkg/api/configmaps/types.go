@@ -16,11 +16,19 @@ type ConfigMapRequest struct {
 
 	// Data is the key-value data stored in the config map.
 	Data map[string]string `json:"data"`
+
+	// Labels are the client's labels, under common.ClientLabelPrefixes only.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 type ConfigMapUpdateRequest struct {
 	// Data is the key-value data stored in the config map.
 	Data map[string]string `json:"data"`
+
+	// Labels are the client's labels, under common.ClientLabelPrefixes only.
+	// Omitted, the object's labels are kept; sent, they replace the client's
+	// labels (an empty object removes them).
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 type ConfigMapResponse struct {
