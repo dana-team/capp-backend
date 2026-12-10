@@ -55,9 +55,9 @@
 - The API mode, webhook configuration, labels, event types, and status subtree use `OnPush`/`onPush`; obsolete `OnCommit` names are removed from generated CRDs, chart artifacts, and user documentation.
 - Branch refs matching the configured source revision select the event commit and configured output tag.
 - Valid release tag refs with a non-empty commit SHA select the event commit and same-named output tag, even when it equals the configured output tag; registry policy determines whether that publish can replace the tag.
-- Authenticated matching events record ref, commit SHA, and receive time. Duplicate `(ref, commit SHA)` deliveries are ignored while pending or building; distinct events remain queued in arrival order and are processed once each.
+- Authenticated matching events record ref, commit SHA, and receive time. Duplicate `(ref, commit SHA)` deliveries are ignored while pending, building, or among the 100 most recently completed events; distinct events remain queued in arrival order and are processed once each.
 - Unmatched events return 202; malformed payloads return 400; unauthenticated matching events return 401; Kubernetes failures return 500 without changing pending trigger state.
-- GitHub and GitLab coverage includes branch/tag events, missing commit SHA, duplicate delivery, malformed payloads, unmatched resources, authentication failures, invalid output tags, ordered queue processing, and queue overflow behavior.
+- GitHub and GitLab coverage includes branch/tag events, missing commit SHA, duplicates during pending/building/recently-completed states, malformed payloads, unmatched resources, authentication failures, invalid output tags, ordered queue processing, full-queue rejection, and safe retries after partial acceptance across matching ImageBuilds.
 
 ### T04 — Process on-demand rebuild requests
 

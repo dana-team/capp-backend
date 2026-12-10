@@ -61,9 +61,10 @@ Use authenticated Git push webhooks for configured branch builds and release-tag
 - Branch refs matching `refs/heads/<spec.source.git.revision>` build the event commit and use the tag in `spec.output.image`.
 - Tag refs matching `refs/tags/<tag>` build the event commit and use `<tag>` as the output tag. The tag must be a valid container image tag; it may equal the configured output tag.
 - Events without a non-empty commit SHA, unmatched refs, malformed payloads, or invalid tags are rejected without changing pending trigger state.
-- Rename the webhook trigger status subtree from `status.onCommit` to `status.onPush`. It records `lastReceived`, a FIFO `pending` queue, `lastTriggeredBuildRun`, and `triggerCounter`. Rename the event type to `ImageBuildPushEvent` with `Ref`, `CommitSHA`, and `ReceivedAt`.
+- Rename the webhook trigger status subtree from `status.onCommit` to `status.onPush`. It records `lastReceived`, a FIFO `pending` queue, the most recent 100 completed event keys, `lastTriggeredBuildRun`, and `triggerCounter`. Rename the event type to `ImageBuildPushEvent` with `Ref`, `CommitSHA`, and `ReceivedAt`.
 - Reconciliation builds from the head of the pending queue and records its source commit and effective output reference when creating a BuildRun. Remove the event from the queue only after the BuildRun trigger is durably recorded.
-- Duplicate delivery for the same `(ref, commit SHA)` is ignored while that event is pending or building. Distinct events are appended in arrival order and processed once each. Bound the queue; when it is full, reject the incoming event without changing queued state and return HTTP 503 so the provider can retry.
+- Deduplicate by `(ref, commit SHA)` while an event is pending, building, or among the 100 most recently completed events. Evict the oldest completed key when recording another completion. An event whose key has been evicted may trigger another build if redelivered; an intentional rebuild of the same commit uses the on-demand request path.
+- Limit the pending queue to 100 events per ImageBuild. When full, reject the incoming event without changing queued state and return HTTP 503 so the provider can retry. A webhook matching multiple ImageBuilds may be accepted by some and rejected by others; retries are safe because accepted events are deduplicated.
 - Unmatched events return HTTP 202; malformed payloads return 400; unauthenticated matching events return 401; Kubernetes failures return 500.
 
 ### Acceptance cases

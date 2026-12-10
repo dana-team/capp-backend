@@ -61,7 +61,7 @@ Rename the webhook rebuild mode from `OnCommit` to `OnPush`, and rename related 
 
 ## Failure modes
 
-- Duplicate webhook delivery for the same ref and commit must converge on one effective trigger while it is pending or building. Distinct events remain queued in arrival order and are processed once each.
+- Duplicate webhook delivery for the same ref and commit must converge on one effective trigger while it is pending, building, or among the 100 most recently completed events. Distinct events remain queued in arrival order and are processed once each. Each ImageBuild accepts up to 100 pending events; a full queue rejects new events for provider retry, and retries remain safe if the webhook matched other ImageBuilds that already accepted it.
 - A malformed, invalid, or non-container-compatible Git tag does not create a build.
 - A registry may reject a publish because a release tag is immutable or credentials are insufficient. The build reports failure and must not claim that the tag was published.
 - Where registry policy allows replacement, any build targeting a tag can move it to a different image. The successful build's digest is the stable identity of the produced artifact.
