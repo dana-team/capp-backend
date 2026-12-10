@@ -151,6 +151,26 @@ func TestListAggregate(t *testing.T) {
 		}
 	})
 
+	t.Run("operator can read across aggregate and namespace-scoped routes", func(t *testing.T) {
+		store, observations, policy := policyStore(t, nil)
+		addAggregateNamespace(t, store, observations, policy, "team-b")
+		execution := aggregateClient(t, interceptor.Funcs{
+			List: func(ctx context.Context, reader client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				options := (&client.ListOptions{}).ApplyOptions(opts)
+				require.Contains(t, []string{"team-a", "team-b"}, options.Namespace)
+				return reader.List(ctx, list, opts...)
+			},
+		}, &cappv1alpha1.Capp{ObjectMeta: metav1.ObjectMeta{Name: "example", Namespace: "team-b"}})
+		r := aggregateRouter(t, requestpolicy.Target{Store: store, ExecutionClient: execution, OperatorUsers: []string{"operator"}}, "operator", nil, zap.NewNop())
+
+		w := policyRequest(r, http.MethodGet, "/api/v1/clusters/c1/capps", "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), `"name":"example"`)
+
+		w = policyRequest(r, http.MethodGet, "/api/v1/clusters/c1/namespaces/team-b/capps/example", "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	})
+
 	t.Run("execution failure withholds the whole collection", func(t *testing.T) {
 		for _, failure := range []struct {
 			name            string
