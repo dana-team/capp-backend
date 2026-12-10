@@ -43,7 +43,7 @@
 
 ### T03 — Accept authenticated branch and release-tag pushes
 
-**Problem:** The webhook handler only matches configured branch refs and records `OnCommit` trigger state, so release-tag events cannot select their commit and output tag.
+**Problem:** The webhook handler only matches configured branch refs and cannot select the commit and output tag from a release event.
 
 **Outcome:** GitHub and GitLab push events use the `OnPush` API and status names, match configured branch or valid tag refs, and queue one effective trigger per ref and commit.
 
@@ -54,10 +54,10 @@
 
 - The API mode, webhook configuration, labels, event types, and status subtree use `OnPush`/`onPush`; obsolete `OnCommit` names are removed from generated CRDs, chart artifacts, and user documentation.
 - Branch refs matching the configured source revision select the event commit and configured output tag.
-- Valid release tag refs with a non-empty commit SHA select the event commit and same-named output tag; a tag equal to the configured output tag is rejected to keep branch and release outputs separate.
-- Authenticated matching events record ref, commit SHA, and receive time; duplicate delivery for a ref and commit converges on one effective trigger.
+- Valid release tag refs with a non-empty commit SHA select the event commit and same-named output tag, even when it equals the configured output tag; registry policy determines whether that publish can replace the tag.
+- Authenticated matching events record ref, commit SHA, and receive time. Duplicate `(ref, commit SHA)` deliveries are ignored while pending or building; distinct events remain queued in arrival order and are processed once each.
 - Unmatched events return 202; malformed payloads return 400; unauthenticated matching events return 401; Kubernetes failures return 500 without changing pending trigger state.
-- GitHub and GitLab coverage includes branch/tag events, missing commit SHA, duplicate delivery, malformed payloads, unmatched resources, authentication failures, invalid output tags, and configured-tag collisions.
+- GitHub and GitLab coverage includes branch/tag events, missing commit SHA, duplicate delivery, malformed payloads, unmatched resources, authentication failures, invalid output tags, ordered queue processing, and queue overflow behavior.
 
 ### T04 — Process on-demand rebuild requests
 

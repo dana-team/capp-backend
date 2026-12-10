@@ -29,16 +29,16 @@ Enable ImageBuild to publish ordinary builds to a configured image tag and relea
 | Git release-tag push | Commit from the tag event | Git tag name |
 | On-demand rebuild request | Configured Git revision | Requested tag, or the tag from `spec.output.image` when the request omits one |
 
-A trigger-supplied tag selects the tag for that build; it never changes the configured default in the spec. If it differs from the configured tag, it publishes a separate image reference. If it is the same tag, it targets that same reference and registry policy determines whether replacement is allowed. For example, with `spec.output.image: registry.example.com/team/app:dev`, a branch build publishes `:dev`, a Git tag push for `v1.2.3` publishes `:v1.2.3`, and an on-demand request for `v2.0.0` publishes `:v2.0.0`.
+A trigger-supplied tag selects the tag for that build; it never changes the configured default in the spec. If it differs from the configured tag, it publishes a separate image reference. If it is the same tag, it targets the same reference. For example, with `spec.output.image: registry.example.com/team/app:dev`, a branch build publishes `:dev`, a Git tag push for `v1.2.3` publishes `:v1.2.3`, and an on-demand request for `dev` explicitly rebuilds `:dev`.
 
-Tags are registry pointers and may be mutable. Treat the configured development tag as mutable. Release tags should be protected from replacement through registry-enforced immutable-tag policy where available. The operator cannot promise immutability across registries; if a release tag already exists and the registry permits replacement, the push or explicit rebuild may move that tag. The exact image produced by a successful build is recorded in status by its published reference and digest when available; deployments requiring a fixed artifact should use the digest.
+Tags are registry pointers and may be mutable. Ordinary builds, release events, and on-demand rebuilds may target the same tag; whichever publish succeeds last determines what that tag resolves to. Registry policy may reject replacement, and the operator reports that as a build failure. The operator does not infer release policy from tag names or prevent reuse. The exact image produced by a successful build is recorded in status by its published reference and digest when available; deployments requiring a fixed artifact should use the digest.
 
 ### Main flow
 
 1. The operator builds ordinary changes to the tag configured in `spec.output.image`.
 2. A source author creates and pushes a Git release tag, for example `v1.2.3`. GitHub or GitLab sends the tag ref and target commit SHA.
 3. The webhook handler authenticates the event, matches the configured repository, validates the tag, and records the event for reconciliation.
-4. The controller builds the event commit and publishes it to the configured repository under `v1.2.3`, separate from the ordinary-build tag.
+4. The controller builds the event commit and publishes it to the configured repository under `v1.2.3`.
 5. Capp image trackers poll the registry, apply their SemVer prefix and range, resolve a selected tag to a digest, and use existing rollout behavior.
 
 ## Key decisions
@@ -47,9 +47,9 @@ Tags are registry pointers and may be mutable. Treat the configured development 
 
 Remove the output mode distinction. Branch and spec-change builds use the configured default tag; release webhooks use their Git tag; on-demand requests may name a tag or use the configured default. The tag is determined by the build trigger, not by a mode that changes webhook, reconciliation, and request behavior.
 
-### Keep ordinary and release references distinct
+### Let trigger policy select the output tag
 
-The configured output tag names the ordinary build stream (for example, `dev`). Release tags name additional outputs in the same repository (for example, `v1.2.3`). A release event whose tag equals the configured default tag is rejected without creating a build, so it cannot overwrite the ordinary build stream. Otherwise, the configured tag does not constrain the trigger-supplied release tag.
+The configured output tag is the default for ordinary builds. A release event or explicit rebuild may select any valid tag, including the configured default. This keeps operator validation focused on writable image references and valid tag syntax; registry policy governs whether publishing over an existing tag is allowed. Users who require a release tag to remain fixed should enforce immutability in the registry or deploy by digest.
 
 ### Release immutability is a registry policy
 
@@ -61,10 +61,10 @@ Rename the webhook rebuild mode from `OnCommit` to `OnPush`, and rename related 
 
 ## Failure modes
 
-- Duplicate webhook delivery for the same ref and commit must converge on one effective trigger.
+- Duplicate webhook delivery for the same ref and commit must converge on one effective trigger while it is pending or building. Distinct events remain queued in arrival order and are processed once each.
 - A malformed, invalid, or non-container-compatible Git tag does not create a build.
 - A registry may reject a publish because a release tag is immutable or credentials are insufficient. The build reports failure and must not claim that the tag was published.
-- Where registry policy allows replacement, a repeated release tag or explicit rebuild can move the tag to a different image. The successful build's digest is the stable identity of the produced artifact.
+- Where registry policy allows replacement, any build targeting a tag can move it to a different image. The successful build's digest is the stable identity of the produced artifact.
 - Build or publication failures do not replace the last successful ImageBuild observation. Capp tracking continues to resolve available registry tags and retains existing rollout behavior.
 
 ## Assumptions

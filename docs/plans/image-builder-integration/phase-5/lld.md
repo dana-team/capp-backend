@@ -19,15 +19,16 @@ Define output tag selection and the Git webhook and on-demand build contracts fo
 | Matching Git tag push | Event commit | Git tag name |
 | On-demand rebuild | Configured Git revision | Requested tag if supplied; otherwise tag in `spec.output.image` |
 
-The trigger-supplied tag selects the output tag for that build without changing the configured tag in the spec. A different tag creates a separate reference; the same tag targets the configured reference and may be rejected by immutable registry policy. Every effective tag must satisfy container image tag syntax before a BuildRun is created. Successful builds record the exact published image reference and digest when available in `status.latestImage`; failures leave the last successful observation intact.
+The trigger-supplied tag selects the output tag for that build without changing the configured tag in the spec. A different tag creates a separate reference; the same tag targets that same reference. Every effective tag must satisfy container image tag syntax before a BuildRun is created. Successful builds record the exact published image reference and digest when available in `status.latestImage`; failures leave the last successful observation intact.
 
-The configured tag may be reused for ordinary builds. Release tags should be protected by registry-enforced immutability where available. Registry capabilities differ, so the operator does not promise that release tags cannot be replaced. If replacement is permitted, repeated delivery or an explicit rebuild may move the tag; the produced image digest remains the stable artifact identity.
+Any build trigger may target the configured tag or another valid tag. Ordinary builds, release pushes, and on-demand requests may therefore publish to the same tag; the last successful publish determines what the tag resolves to when registry policy permits replacement. The operator does not infer release policy from tag names. Users who need a fixed release artifact should enforce immutability in the registry or deploy by digest.
 
 ### Output tag acceptance cases
 
 - `registry.example.com/team/app:dev` receives spec-change and configured-branch builds under `:dev`.
-- A matching Git tag push for `v1.2.3` publishes the event commit as `registry.example.com/team/app:v1.2.3`, leaving `:dev` as a distinct tag.
+- A matching Git tag push for `v1.2.3` publishes the event commit as `registry.example.com/team/app:v1.2.3`.
 - An on-demand request for `v2.0.0` publishes the configured Git revision as `:v2.0.0`; a request without a tag publishes to `:dev`.
+- An on-demand request or release push may target `:dev`; a successful publish can move that tag subject to registry policy.
 - An invalid configured or trigger-supplied tag creates no BuildRun.
 
 ## On-demand rebuild request
@@ -58,18 +59,18 @@ Use authenticated Git push webhooks for configured branch builds and release-tag
 - Rename `spec.onCommit` to `spec.onPush`; `spec.onPush.webhookSecretRef` configures authentication. `spec.rebuild.mode: OnPush` enables webhook rebuilds.
 - GitHub and GitLab push events are matched against the configured repository and source policy.
 - Branch refs matching `refs/heads/<spec.source.git.revision>` build the event commit and use the tag in `spec.output.image`.
-- Tag refs matching `refs/tags/<tag>` build the event commit and use `<tag>` as the output tag. The tag must be a valid container image tag and must differ from the configured output tag.
-- Events without a non-empty commit SHA, unmatched refs, malformed payloads, invalid tags, or a tag equal to the configured output tag are rejected without changing pending trigger state.
-- Rename the webhook trigger status subtree from `status.onCommit` to `status.onPush`. It records `lastReceived`, `pending`, `lastTriggeredBuildRun`, and `triggerCounter`. Rename the event type to `ImageBuildPushEvent` with `Ref`, `CommitSHA`, and `ReceivedAt`.
-- Reconciliation builds from the pending event and records its source commit and effective output reference when creating a BuildRun.
-- Duplicate delivery for the same ref and commit converges on one effective build trigger. A different commit or tag remains a distinct trigger.
+- Tag refs matching `refs/tags/<tag>` build the event commit and use `<tag>` as the output tag. The tag must be a valid container image tag; it may equal the configured output tag.
+- Events without a non-empty commit SHA, unmatched refs, malformed payloads, or invalid tags are rejected without changing pending trigger state.
+- Rename the webhook trigger status subtree from `status.onCommit` to `status.onPush`. It records `lastReceived`, a FIFO `pending` queue, `lastTriggeredBuildRun`, and `triggerCounter`. Rename the event type to `ImageBuildPushEvent` with `Ref`, `CommitSHA`, and `ReceivedAt`.
+- Reconciliation builds from the head of the pending queue and records its source commit and effective output reference when creating a BuildRun. Remove the event from the queue only after the BuildRun trigger is durably recorded.
+- Duplicate delivery for the same `(ref, commit SHA)` is ignored while that event is pending or building. Distinct events are appended in arrival order and processed once each. Bound the queue; when it is full, reject the incoming event without changing queued state and return HTTP 503 so the provider can retry.
 - Unmatched events return HTTP 202; malformed payloads return 400; unauthenticated matching events return 401; Kubernetes failures return 500.
 
 ### Acceptance cases
 
 - Authenticated GitHub and GitLab branch pushes for the configured repository publish the event commit to the configured tag.
 - Authenticated GitHub and GitLab tag pushes publish the tag's commit under the matching image tag.
-- Missing commit SHA, invalid authentication, malformed payloads, invalid image tags, tag collisions with the configured output tag, or unmatched resources do not alter pending trigger state.
+- Missing commit SHA, invalid authentication, malformed payloads, invalid image tags, or unmatched resources do not alter pending trigger state.
 - `OnPush` is the only webhook rebuild mode and `onPush` is the only webhook configuration/status name.
 
 ## Tag compatibility and publication
@@ -83,6 +84,7 @@ Release Git tags are intended to be SemVer-compatible so Capp's existing image t
 
 ### Acceptance cases
 
-- A webhook tag `v1.2.3` publishes `registry.example.com/team/app:v1.2.3` from the tagged commit while the configured `:dev` output remains separately addressable.
+- A webhook tag `v1.2.3` publishes `registry.example.com/team/app:v1.2.3` from the tagged commit.
 - An on-demand request for `v1.2.3` builds the configured Git revision under `:v1.2.3`, regardless of Git tag state.
-- A registry rejection of an immutable-tag overwrite is reported as build failure and does not replace the last successful observation.
+- A webhook release tag or on-demand request may equal the configured tag; registry policy decides whether the publish can replace it.
+- A registry rejection of a tag replacement is reported as build failure and does not replace the last successful observation.
