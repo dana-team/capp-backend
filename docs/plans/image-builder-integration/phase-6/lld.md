@@ -16,7 +16,7 @@ Provide a namespaced ImageBuild backend resource independent of any Capp. The AP
 
 - The route supplies the cluster and namespace for the ImageBuild; callers do not provide a Capp reference in the payload, and the backend does not derive placement from a Capp.
 - Build intent supports the operator's supported source/build modes, writable output image reference including a valid default tag, source and registry credential Secret references, and `OnPush` configuration. Output references follow [Phase 5 output tag selection](../phase-5/lld.md#output-tag-selection); a digest is observed build output, not a writable target. Secret references are names only and are never expanded or returned as Secret data.
-- A create or update rejects unsupported mode combinations, invalid output references, missing required credential references, or a second active builder for the same configured output repository/publication boundary before a Kubernetes write. Multiple trigger tags within one ImageBuild may target the same tag; registry policy determines whether replacement succeeds.
+- A create or update rejects unsupported mode combinations, invalid output references, missing required credential references, or a second active builder for the same configured output repository/publication boundary within the selected cluster before a Kubernetes write. Ownership is not coordinated across clusters in this phase. Multiple trigger tags within one ImageBuild may target the same tag; registry policy determines whether replacement succeeds.
 - The authorized rebuild action submits the Phase 5 rebuild-request annotation to the ImageBuild resource. The backend validates a supplied tag and reports request-write failures; it does not track the annotation after the operator durably records it as pending.
 - PUT is full replacement for durable ImageBuild intent; omitted optional fields are cleared according to the API's existing JSON semantics.
 - DELETE explicitly removes the authorized ImageBuild resource; Capp lifecycle operations do not delete it.
@@ -29,7 +29,7 @@ Provide a namespaced ImageBuild backend resource independent of any Capp. The AP
 - The request payload contains no Capp reference; changing or removing Capps does not affect ImageBuild creation or placement.
 - Invalid build-mode or credential-reference combinations fail without creating or updating an ImageBuild.
 - A read returns the operator's condition observations, build references, counter, and latest successful image without exposing Secret contents.
-- Two active ImageBuild intents targeting the same configured output repository cannot both be accepted; one ImageBuild may publish different valid tags and may republish the same tag when registry policy allows it.
+- Two active ImageBuild intents in the same cluster targeting the same configured output repository cannot both be accepted; separate clusters are not coordinated. One ImageBuild may publish different valid tags and may republish the same tag when registry policy allows it.
 - An authorized on-demand request submits a valid optional tag; an omitted or empty tag uses the configured default, and invalid tags fail without creating a build request.
 - An authorized delete removes the selected ImageBuild while retaining any history or published artifacts covered by the configured retention policy.
 - Existing Capp routes and static/tracked image behavior remain independent; a Capp consumes output by its configured registry image reference without an ImageBuild association.

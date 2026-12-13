@@ -48,7 +48,7 @@ ImageBuild has an independent lifecycle and status model, so create, status, sou
 
 ### Keep one active builder per configured output repository
 
-The backend prevents multiple active ImageBuild resources from owning the same configured output repository/publication boundary. Within that ImageBuild, Phase 5 permits multiple triggers to target the same tag; the last successful publish determines the registry pointer when registry policy permits replacement. The backend does not infer release immutability from tag names. Failover is excluded because selecting or coordinating another builder adds placement, duplicate-publication, credential, and cleanup complexity without being required for the initial feature.
+The backend prevents multiple active ImageBuild resources in the same cluster from owning the same configured output repository/publication boundary. This initial ownership check is cluster-scoped; separate clusters are not coordinated, so operators must avoid configuring the same repository in multiple clusters when exclusive ownership is required. Within one ImageBuild, Phase 5 permits multiple triggers to target the same tag; the last successful publish determines the registry pointer when registry policy permits replacement. The backend does not infer release immutability from tag names. Failover is excluded because selecting or coordinating another builder adds placement, duplicate-publication, credential, and cleanup complexity without being required for the initial feature.
 
 **Tradeoff:** A prolonged outage of the selected build cluster blocks rebuilding until that cluster recovers or a separate migration/placement capability is introduced.
 
