@@ -1,7 +1,7 @@
 # Desired state and drift
 
 With `desiredState.enabled`, the backend records the desired state of every Capp,
-ConfigMap, Secret and namespace it manages in MongoDB. When a client reads an object,
+ConfigMap, Secret, ImageBuild and namespace it manages in MongoDB. When a client reads an object,
 the backend compares it with its record and reports the differences. The client then
 decides what to do with them.
 
@@ -18,10 +18,11 @@ Git sync, start with [Moving off Git sync](#moving-off-git-sync).
 | Capp | `spec`, labels, annotations | status, server metadata, and what the operator writes: `last-updated-by`, `skip-dns-check`, `rcs.dana.io/rollout`, the restart annotations |
 | ConfigMap | `data`, `binaryData`, `immutable`, labels, annotations | server metadata |
 | Secret | `type`, `data` (encrypted), `immutable`, labels, annotations | server metadata |
+| ImageBuild | `spec`, labels, annotations except the rebuild-request annotation | status, server metadata, rebuild-request annotation |
 | Namespace | quota (CPU/memory requests and pods), and its users or backend-policy bindings | everything else |
 
-- Only ConfigMaps and Secrets with `dana.io/capp-managed=true`, and namespaces with
-  `dana.io/capp-ns=true`, take part.
+- Only ConfigMaps and Secrets with `dana.io/capp-managed=true`, namespaces with
+  `dana.io/capp-ns=true`, and ImageBuilds exposed by the namespaced API take part.
 - Labels and annotations are compared only for the keys in the record. Controllers add
   their own, and those are not drift.
 - `kubectl.kubernetes.io/*` annotations and the `rcs.dana.io/backup-to-git` label, a leftover
@@ -92,7 +93,7 @@ setting.
 
 ## Updating an object that has drifted
 
-`PUT` on a Capp, ConfigMap, Secret or namespace, `PATCH` on a namespace and removing a
+`PUT` on a Capp, ConfigMap, Secret, ImageBuild or namespace, `PATCH` on a namespace and removing a
 rollout strategy answer `409 DRIFT_DETECTED` when the object has drifted. Otherwise an
 update would silently record changes that somebody made directly in the cluster.
 

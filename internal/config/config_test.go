@@ -93,6 +93,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.True(t, cfg.Resources.Namespaces.Enabled)
 	assert.True(t, cfg.Resources.Capps.Enabled)
 	assert.True(t, cfg.Resources.Capprevisions.Enabled)
+	assert.True(t, cfg.Resources.ImageBuilds.Enabled)
 }
 
 func TestLoad_FromFile(t *testing.T) {

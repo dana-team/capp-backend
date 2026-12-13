@@ -96,10 +96,12 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 			declaration{method: http.MethodPost, path: path + driftAccept, rule: read},
 		)
 	}
-	for _, resource := range []string{"capps", configMaps, secrets, "cfunc/pools", "cfunc/functions"} {
+	for _, resource := range []string{"capps", configMaps, secrets, "imagebuilds", "cfunc/pools", "cfunc/functions"} {
 		path := namespacePath + "/" + resource
+		if resource != "imagebuilds" {
+			declarations = append(declarations, declaration{method: http.MethodGet, path: clusterPath + "/" + resource, rule: Rule{Category: Aggregate, AllowedRoles: read.AllowedRoles}})
+		}
 		declarations = append(declarations,
-			declaration{method: http.MethodGet, path: clusterPath + "/" + resource, rule: Rule{Category: Aggregate, AllowedRoles: read.AllowedRoles}},
 			declaration{method: http.MethodGet, path: path, rule: read},
 			declaration{method: http.MethodGet, path: path + "/:name", rule: read},
 			declaration{method: http.MethodPost, path: path, rule: write},
@@ -113,6 +115,11 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 			)
 		}
 	}
+	declarations = append(declarations, declaration{
+		method: http.MethodPost,
+		path:   namespacePath + "/imagebuilds/:name/rebuild",
+		rule:   write,
+	})
 	functionPath := namespacePath + "/cfunc/functions/:name"
 	declarations = append(declarations,
 		declaration{method: http.MethodPost, path: functionPath + "/test", rule: write},

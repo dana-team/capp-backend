@@ -31,6 +31,7 @@ import (
 	functionhandler "github.com/dana-team/capp-backend/internal/resources/namespaced/cfunc/functions"
 	poolhandler "github.com/dana-team/capp-backend/internal/resources/namespaced/cfunc/pools"
 	cmhandler "github.com/dana-team/capp-backend/internal/resources/namespaced/configmaps"
+	imagebuildhandler "github.com/dana-team/capp-backend/internal/resources/namespaced/imagebuilds"
 	secrethandler "github.com/dana-team/capp-backend/internal/resources/namespaced/secrets"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
 	"github.com/dana-team/capp-backend/internal/server"
@@ -111,6 +112,7 @@ func main() {
 		"capps":          cfg.Resources.Capps.Enabled,
 		"capprevisions":  cfg.Resources.Capprevisions.Enabled,
 		"configmaps":     cfg.Resources.Configmaps.Enabled,
+		"imagebuilds":    cfg.Resources.ImageBuilds.Enabled,
 		"secrets":        cfg.Resources.Secrets.Enabled,
 		"cfuncpools":     cfg.Resources.Cfunc.Enabled,
 		"cfuncfunctions": functionsEnabled,
@@ -129,6 +131,7 @@ func main() {
 	registry.Register(cappHandler.WithMaxLogStreams(cfg.Resources.Capps.MaxLogStreams).WithTracker(tracker))
 	registry.Register(revhandler.New(cfg.Sizes).WithTracker(tracker))
 	registry.Register(cmhandler.New().WithFunctionGuard(functionsEnabled).WithTracker(tracker))
+	registry.Register(imagebuildhandler.New().WithTracker(tracker))
 	registry.Register(secrethandler.New().WithFunctionGuard(functionsEnabled).WithTracker(tracker))
 	registry.Register(tracking.NewAdopter(tracker, adoptedKinds(cfg.Resources)...))
 	poolHandler, err := poolhandler.New(cfg.Resources.Cfunc)
@@ -239,6 +242,9 @@ func adoptedKinds(cfg config.ResourcesConfig) []tracking.AdoptKind {
 	}
 	if cfg.Secrets.Enabled {
 		kinds = append(kinds, tracking.AdoptKind{Kind: desiredstate.KindSecret, NewList: func() client.ObjectList { return &corev1.SecretList{} }, Options: managed})
+	}
+	if cfg.ImageBuilds.Enabled {
+		kinds = append(kinds, tracking.AdoptKind{Kind: desiredstate.KindImageBuild, NewList: imagebuildhandler.NewList})
 	}
 	return kinds
 }

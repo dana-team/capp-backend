@@ -54,7 +54,7 @@ Configuration is loaded from a YAML file specified with the `--config` flag (e.g
 
 ### Desired state and drift
 
-With `desiredState.enabled`, the backend records the desired state of Capps, ConfigMaps, Secrets and namespaces in MongoDB and reports drift when they are read. See the [desired state guide](docs/desired-state.md) for what is compared, how to resolve drift, how to enable it on an existing installation, and how to move off Git sync. The [design document](docs/desired-state-design.md) explains the decisions behind it.
+With `desiredState.enabled`, the backend records the desired state of Capps, ConfigMaps, Secrets, ImageBuilds and namespaces in MongoDB and reports drift when they are read. See the [desired state guide](docs/desired-state.md) for what is compared, how to resolve drift, how to enable it on an existing installation, and how to move off Git sync. The [design document](docs/desired-state-design.md) explains the decisions behind it.
 
 ### Full reference
 
@@ -563,7 +563,7 @@ The server exposes `POST /mcp` (Streamable HTTP transport) and `GET /healthz` (l
 | `capps` | `capp_list`, `capp_get`, `capp_create`, `capp_update`, `capp_delete`, `capp_rollout`, `capp_rollout_strategy_remove` | `capp_update` is a full replace, not a patch — call `capp_get` first and send back the full desired state. The exception is `routeSpec.rolloutStrategy`, which only `capp_rollout_strategy_remove` removes, and that moves live traffic |
 | `configmaps` | `configmap_list`, `configmap_get`, `configmap_create`, `configmap_update`, `configmap_delete`, `configmap_bound` | Only ConfigMaps labeled `dana.io/capp-managed=true` are visible. `configmap_bound` lists the Capps that reference one (deletion is refused while any do) and which of them restart on update |
 | `secrets` | `secret_list`, `secret_get`, `secret_bound` | **Read-only.** Returns metadata only (name, type, labels, data key names) — secret values are never exposed. `secret_bound` lists the Capps that reference a Secret and which of them restart on update |
-| `drift` | `drift_revert`, `drift_accept`, `drift_adopt` | Resolve drift of a Capp, ConfigMap, Secret or namespace (`kind`) with the `generation` and `liveVersion` a get or list returned; `drift_adopt` records a namespace's objects that have no desired state. The update tools take `onDrift` (plus optional `liveVersion`/`generation`) for a drifted object. Values are never returned |
+| `drift` | `drift_revert`, `drift_accept`, `drift_adopt` | Resolve drift of a Capp, ConfigMap, Secret, ImageBuild or namespace (`kind`) with the `generation` and `liveVersion` a get or list returned; `drift_adopt` records a namespace's objects that have no desired state. The update tools take `onDrift` (plus optional `liveVersion`/`generation`) for a drifted object. Values are never returned |
 | `sizes` | `capp_sizes` | The `small`/`medium`/`large` presets with the CPU and memory requests and limits each maps to |
 
 ### Skills

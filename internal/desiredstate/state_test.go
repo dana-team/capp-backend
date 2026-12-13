@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
 )
 
@@ -220,6 +221,42 @@ func TestStateOfRejectsUnknownKinds(t *testing.T) {
 	_, err := StateOf(&corev1.Pod{})
 	require.Error(t, err)
 	require.Error(t, State{json: "{}"}.Apply(&corev1.Pod{}))
+}
+
+func TestImageBuildDesiredStateExcludesStatusAndRebuildRequest(t *testing.T) {
+	imageBuild := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "build.dana.io/v1alpha1",
+		"kind":       "ImageBuild",
+		"metadata": map[string]any{
+			"name": "build", "namespace": "team-a",
+			"labels":      map[string]any{"app": "web"},
+			"annotations": map[string]any{consts.ImageBuildRebuildRequestAnnotation: "v1", "note": "keep"},
+		},
+		"spec":   map[string]any{"output": map[string]any{"image": "web:v1"}},
+		"status": map[string]any{"latestImage": "web:v1"},
+	}}
+	desired := mustState(t, imageBuild)
+
+	imageBuild.SetAnnotations(map[string]string{consts.ImageBuildRebuildRequestAnnotation: "v2", "note": "keep", "operator": "value"})
+	imageBuild.Object["status"] = map[string]any{"latestImage": "web:v2"}
+	assert.Empty(t, Compare(KindImageBuild, desired, mustState(t, imageBuild)))
+	imageBuild.SetAnnotations(map[string]string{consts.ImageBuildRebuildRequestAnnotation: "v2", "note": "keep", "operator": "value"})
+	assert.Empty(t, Compare(KindImageBuild, desired, mustState(t, imageBuild)))
+
+	imageBuild.SetLabels(map[string]string{"app": "other", "added-by": "controller"})
+	assert.Equal(t, []string{"/metadata/labels/app"}, paths(Compare(KindImageBuild, desired, mustState(t, imageBuild))))
+	require.NoError(t, desired.Apply(imageBuild))
+	image, found, err := unstructured.NestedString(imageBuild.Object, "spec", "output", "image")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "web:v1", image)
+	latestImage, found, err := unstructured.NestedString(imageBuild.Object, "status", "latestImage")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "web:v2", latestImage)
+	assert.Equal(t, "v2", imageBuild.GetAnnotations()[consts.ImageBuildRebuildRequestAnnotation])
+	assert.Equal(t, "value", imageBuild.GetAnnotations()["operator"])
+	assert.Equal(t, "controller", imageBuild.GetLabels()["added-by"])
 }
 
 func TestRefID(t *testing.T) {

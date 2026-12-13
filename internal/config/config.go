@@ -311,6 +311,7 @@ type ResourcesConfig struct {
 	Capps         CappsConfig    `mapstructure:"capps"`
 	Capprevisions ResourceToggle `mapstructure:"capprevisions"`
 	Configmaps    ResourceToggle `mapstructure:"configmaps"`
+	ImageBuilds   ResourceToggle `mapstructure:"imagebuilds"`
 	Secrets       ResourceToggle `mapstructure:"secrets"`
 
 	// Observability configures the Capp metrics endpoints served by the
@@ -873,6 +874,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("resources.capps.maxLogStreams", 100)
 	v.SetDefault("resources.capprevisions.enabled", true)
 	v.SetDefault("resources.configmaps.enabled", true)
+	v.SetDefault("resources.imagebuilds.enabled", true)
 	v.SetDefault("resources.secrets.enabled", true)
 
 	// Desired state — disabled by default

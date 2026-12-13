@@ -22,7 +22,8 @@ const (
 	// All three must stay outside the rcs.dana.io/ prefix: the operator copies
 	// only non-rcs.dana.io Capp annotations into the Knative revision template,
 	// and a template change is what creates a new revision.
-	BoundResourceVersionsAnnotation = "capp.dana.io/bound-resource-versions"
-	RestartedAtAnnotation           = "capp.dana.io/restarted-at"
-	RestartReasonAnnotation         = "capp.dana.io/restart-reason"
+	BoundResourceVersionsAnnotation    = "capp.dana.io/bound-resource-versions"
+	RestartedAtAnnotation              = "capp.dana.io/restarted-at"
+	RestartReasonAnnotation            = "capp.dana.io/restart-reason"
+	ImageBuildRebuildRequestAnnotation = "build.dana.io/rebuild-request"
 )

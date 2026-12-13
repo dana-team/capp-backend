@@ -12,19 +12,21 @@ import (
 	"github.com/dana-team/capp-backend/pkg/k8s"
 	cappv1alpha1 "github.com/dana-team/container-app-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // droppedAnnotations are written by the operator or by the backend as a side
 // effect. They are not desired state, and a revert leaves them alone.
 // The reload opt-in is also listed: it is projected as its own field.
 var droppedAnnotations = map[string]struct{}{
-	consts.CappAPIGroup + "/last-updated-by": {},
-	consts.CappAPIGroup + "/skip-dns-check":  {},
-	k8s.AnnotationRollout:                    {},
-	consts.BoundResourceVersionsAnnotation:   {},
-	consts.RestartedAtAnnotation:             {},
-	consts.RestartReasonAnnotation:           {},
-	consts.BoundResourceRolloutAnnotation:    {},
+	consts.CappAPIGroup + "/last-updated-by":  {},
+	consts.CappAPIGroup + "/skip-dns-check":   {},
+	k8s.AnnotationRollout:                     {},
+	consts.BoundResourceVersionsAnnotation:    {},
+	consts.RestartedAtAnnotation:              {},
+	consts.RestartReasonAnnotation:            {},
+	consts.BoundResourceRolloutAnnotation:     {},
+	consts.ImageBuildRebuildRequestAnnotation: {},
 }
 
 // kubectlAnnotationPrefix covers last-applied-configuration, which would also
@@ -47,6 +49,11 @@ type configMapState struct {
 	Data       map[string]string `json:"data,omitempty"`
 	BinaryData map[string][]byte `json:"binaryData,omitempty"`
 	Immutable  *bool             `json:"immutable,omitempty"`
+}
+
+type imageBuildState struct {
+	Metadata metadataState  `json:"metadata"`
+	Spec     map[string]any `json:"spec"`
 }
 
 // secretState has no data: Secret values are kept apart and stored encrypted.
@@ -86,7 +93,7 @@ type State struct {
 	secret map[string][]byte
 }
 
-// StateOf projects a Capp, ConfigMap, Secret or NamespaceState.
+// StateOf projects a Capp, ConfigMap, Secret, ImageBuild or NamespaceState.
 func StateOf(obj any) (State, error) {
 	var projected any
 	var secret map[string][]byte
@@ -102,6 +109,18 @@ func StateOf(obj any) (State, error) {
 	case *corev1.Secret:
 		projected = secretState{Metadata: metadataOf(o.Labels, o.Annotations), Type: o.Type, Immutable: o.Immutable}
 		secret = o.Data
+	case *unstructured.Unstructured:
+		if o.GetKind() != string(KindImageBuild) {
+			return State{}, fmt.Errorf("objects of type %T have no desired state", obj)
+		}
+		spec, _, err := unstructured.NestedMap(o.Object, "spec")
+		if err != nil {
+			return State{}, fmt.Errorf("reading ImageBuild spec: %w", err)
+		}
+		metadata := metadataOf(o.GetLabels(), o.GetAnnotations())
+		projected = imageBuildState{
+			Metadata: metadata, Spec: spec,
+		}
 	case NamespaceState:
 		projected = o.normalized()
 	default:
@@ -189,6 +208,13 @@ func (s State) Apply(obj any) error {
 			o.Annotations = overlay(o.Annotations, desired.Metadata.Annotations)
 			o.Type, o.Immutable = desired.Type, desired.Immutable
 			o.Data, o.StringData = maps.Clone(s.secret), nil
+		}
+	case *unstructured.Unstructured:
+		var desired imageBuildState
+		if err = json.Unmarshal([]byte(s.json), &desired); err == nil {
+			o.SetLabels(overlay(o.GetLabels(), desired.Metadata.Labels))
+			o.SetAnnotations(overlay(o.GetAnnotations(), desired.Metadata.Annotations))
+			err = unstructured.SetNestedMap(o.Object, desired.Spec, "spec")
 		}
 	default:
 		return fmt.Errorf("objects of type %T have no desired state", obj)

@@ -16,10 +16,11 @@ import (
 type Kind string
 
 const (
-	KindCapp      Kind = "Capp"
-	KindConfigMap Kind = "ConfigMap"
-	KindSecret    Kind = "Secret"
-	KindNamespace Kind = "Namespace"
+	KindCapp       Kind = "Capp"
+	KindConfigMap  Kind = "ConfigMap"
+	KindSecret     Kind = "Secret"
+	KindNamespace  Kind = "Namespace"
+	KindImageBuild Kind = "ImageBuild"
 )
 
 // Source tells how the current desired state was recorded.
