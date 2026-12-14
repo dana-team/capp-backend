@@ -28,6 +28,10 @@ Enable RCS platform users to deploy Capp images built from source or tracked fro
 
 - FR09: A successfully built image must be deployable to Capps in other supported clusters without repeating the build.
 
+- FR11: Changes to ImageBuild configuration must not trigger a build; builds must start only from an explicit request.
+
+- FR12: `capp-backend` must accept Git webhook requests using a Capp-defined schema and route each request directly to its named ImageBuild without resource discovery.
+
 ## Non-functional requirements
 
 - NFR01: Builds must complete without Internet access, using available internal build inputs and dependencies.

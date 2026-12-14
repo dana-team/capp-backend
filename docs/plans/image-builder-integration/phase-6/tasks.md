@@ -1,6 +1,6 @@
 # Backend ImageBuild integration tasks
 
-**Goal:** Let authorized users configure, observe, and request rebuilds from a namespaced ImageBuild independently of Capps, publish output for Capps to consume through existing image behavior, and recover durable intent safely without copying operator trigger state or Secret data.
+**Goal:** Let authorized users manage namespaced ImageBuild blueprints, accept direct Git webhook requests for a named ImageBuild, and preserve durable intent without copying operator trigger state or Secret data.
 
 **Delivery phase:** [Image builder integration delivery plan](../plan.md) — 6: Backend ImageBuild integration
 
@@ -20,25 +20,44 @@
 
 - Authorized CRUD and list routes use the route-selected cluster, namespace authorization, and existing cluster client; the payload contains no Capp reference and placement is not derived from a Capp.
 - An authorized delete removes the selected ImageBuild through its own API operation; Capp creation, replacement, or deletion does not affect the ImageBuild.
-- Request conversion validates supported mode combinations, writable output references with valid default tags, required Secret names, and the one-active-builder-per-configured-output-repository boundary; PUT clears omitted optional intent according to existing full-replacement JSON semantics.
+- Request conversion validates supported mode combinations, untagged writable output repositories, required Secret names, and the one-active-builder-per-configured-output-repository boundary; PUT clears omitted optional intent according to existing full-replacement JSON semantics.
 - Responses expose only non-sensitive desired configuration and the specified operator observations, including conditions, build references, counter, latest image, and `onPush` state; Secret data and unrelated errors are not returned.
 - The REST/OpenAPI contract and focused handler/conversion/policy tests cover accepted create, invalid input, observation mapping, duplicate configured-output rejection, explicit delete, Capp independence, and denied operations without leaking configuration or Secret values.
 
-### T02 — Configure automatic and on-demand rebuild
+### T02 — Support explicit on-demand rebuild requests
 
-**Problem:** A valid ImageBuild resource must preserve the operator configuration that triggers rebuilds from source changes and expose an authorized request path for on-demand builds.
+**Problem:** ImageBuild configuration changes no longer trigger builds, so users need an authorized request path for explicit builds.
 
-**Outcome:** Wire build intent, output publication intent, `OnPush` settings, and an authorized on-demand rebuild request into the ImageBuild custom resource while keeping build execution, trigger selection, queues, and status ownership with the operator.
+**Outcome:** Expose an authorized on-demand rebuild request while leaving execution and operator-owned trigger processing with the Image Builder Operator.
 
 **Done when:**
 
-- The backend maps the pinned operator schema for source, supported build modes, output, credential references, and `OnPush` configuration without provisioning, expanding, or validating platform build infrastructure. Phase 5 trigger rules determine source revision and effective output tag; trigger tags do not mutate the configured default.
-- An authorized rebuild request writes the supported rebuild-request annotation, with an optional validated image tag; empty/omitted uses the configured default. Request annotations are removed only by operator lifecycle and are not persisted as durable backend intent.
+- The backend maps source, supported build modes, repository-only output, credential references, and supported webhook configuration without provisioning or expanding platform infrastructure. ImageBuild configuration changes alone do not trigger a build.
+- An authorized rebuild request writes the supported request annotation with a Phase 5-valid request tag. Request annotations are removed only by operator lifecycle and are not persisted as durable backend intent.
 - Capps consume published output through existing static-image or registry-tracking configuration, including from another supported cluster; Capp lifecycle does not create, move, publish, or delete an ImageBuild, and registry and rollout observations remain Capp-owned. Within one ImageBuild, same-tag triggers follow Phase 5 registry replacement behavior.
 - Updating ImageBuild intent preserves one active builder per configured output repository and leaves unrelated ImageBuild ownership unchanged.
-- Focused integration tests prove automatic-rebuild configuration, on-demand request validation, Capp independence, duplicate configured-output handling, and independent operator observation/error mapping.
+- Focused integration tests cover request validation, Capp independence, duplicate configured-output handling, and operator observation/error mapping.
 
-### T03 — Preserve intent through desired state, rollback, migration, and authorization
+### T03 — Accept direct Git webhook requests
+
+**Problem:** Git providers need a Capp-owned endpoint that addresses one ImageBuild directly without changing the Image Builder Operator webhook implementation or discovering matching resources.
+
+**Outcome:** Add an authenticated endpoint with a Capp-defined Git push schema and route each accepted event to the ImageBuild named in the URL.
+
+**Done when:**
+
+- The endpoint identifies the cluster, namespace, and ImageBuild in its path and accepts provider push deliveries mapped to the Capp-defined repository, ref, and commit SHA schema.
+- Use a provider-neutral shared-token contract with the Secret referenced by the named ImageBuild's `onPush.webhookSecretRef`; GitLab is the initial provider and sends the token in `X-Gitlab-Token`. Validate the event repository and ref against the named ImageBuild.
+- Accept fully qualified branch refs (`refs/heads/...`) and tag refs (`refs/tags/...`) that pass Git ref-format validation; reject other namespaces and malformed refs.
+- Require a full hexadecimal commit ID of 40 characters (SHA-1) or 64 characters (SHA-256); reject the all-zero ref-deletion ID.
+- Derive the output tag from the full commit SHA; the webhook sender does not supply a separate tag.
+- Deduplicate by `(ref, commitSHA)`, cap pending events at 100 per ImageBuild, and append accepted events to its request annotation through retry-safe metadata updates.
+- Use Phase 5 request-annotation processing so the operator queues each event, builds its commit SHA, and publishes its derived tag. The provider HTTP handler remains unchanged.
+- Use the backend's configured cluster client only to read the target secret and update the named ImageBuild's request annotation; do not discover other resources.
+- Acknowledge only after the annotation update is durable; malformed or unauthorized requests fail, and a full queue returns a retryable error.
+- Focused endpoint coverage includes valid, malformed, unauthorized, unmatched/mismatched, duplicate, and full-queue cases.
+
+### T04 — Preserve intent through desired state, rollback, migration, and authorization
 
 **Problem:** ImageBuild configuration would be lost or made unsafe across backup, rollback, migration, and authorization paths unless it uses the existing desired-state boundaries and sensitive-data rules.
 
@@ -49,6 +68,6 @@
 - Desired-state records and rollback retain ImageBuild intent, selected cluster/namespace identity, configured output publication intent, and names-only Secret references while excluding conditions, build references, counters, latest-image observations, webhook queues/deduplication history, rebuild-request annotations, and other operator status/transient trigger state.
 - Capp migration does not move or create an ImageBuild. Explicit ImageBuild migration follows its own cluster constraints, does not silently fail over, does not copy/replay pending triggers, and follows existing ownership rules for user-managed and backend-managed credentials.
 - A desired-state recording failure leaves a successful ImageBuild/Capp write intact and returns the established warning; restoration permits fresh operator observation rather than presenting stale status as current.
-- Create, get, update, list, delete, and rebuild actions enforce authorization against the route-selected namespace and use the configured cluster client; denied requests and operator failures expose no Secret values or sensitive diagnostics.
+- Create, get, update, list, delete, rebuild, and webhook actions enforce their documented authorization boundary against the route-selected namespace and use the configured cluster client; denied requests and operator failures expose no Secret values or sensitive diagnostics.
 - Focused desired-state, rollback, migration, policy, and sensitive-data tests cover backup/restore, original-cluster constraints, managed-credential ownership, warning behavior, and denied access.
 

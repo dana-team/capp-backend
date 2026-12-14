@@ -27,6 +27,8 @@ Existing platform prerequisites, confirmed by the user: OpenShift Builds Operato
 
 2. **Keep one active builder.** Multiple active ImageBuilds can duplicate builds and race on the output tag. Failover recreates the ImageBuild in another cluster. [ImageBuild API][i-api]; [reconciliation][i-controller].
 
+   **Agreed design direction:** Treat ImageBuild as a build blueprint. Changes to the ImageBuild resource do not themselves trigger builds; builds start only from an explicit request, such as a rebuild annotation or Git webhook request. The Image Builder Operator's webhook implementation remains unchanged. `capp-backend` will receive Git webhooks through an HTTP server using a schema defined by Capp and route each request directly to the named ImageBuild, without discovering matching ImageBuild resources. The request lifecycle, authentication, and delivery guarantees remain to be specified.
+
 3. **Registry updates use existing Capp behavior.** The updater changes Capp’s desired image digest; Capp then creates a revision and follows its configured rollout without build-specific promotion logic.
 
    **New finding:** ImageBuild rebuilds currently publish to the configured output tag, so a new source tag can replace the image at that same tag instead of creating a separately discoverable output tag. The proposed image-builder-operator change is to publish a distinct output tag for each new source tag. This is independent of Capp image-updater, whose existing exact-tag and SemVer discovery remains unchanged. Whether same-tag overwrite is removed or retained as an explicit option remains to be decided.
@@ -37,7 +39,7 @@ Existing platform prerequisites, confirmed by the user: OpenShift Builds Operato
 
 5. **Platform manages mirrors and CA trust; users supply credentials.** The user confirmed that a Kyverno policy creates a CA ConfigMap with a fixed, predictable name in each namespace. Shared strategies supply build configuration. [Strategy runbook](../../../../cnb-builder/docs/runbooks/shipwright-mirror-bucket-verification.md#phase-3--apply-the-clusterbuildstrategy).
 
-   The Capp user namespace on the build cluster needs registry, source repository and GitLab webhook secrets. Deployment-only Capp namespaces need registry credentials. Backend creates resources with these references and reports results, without provisioning infrastructure or running preflight checks.
+   The Capp user namespace on the build cluster needs registry and source repository credentials. Deployment-only Capp namespaces need registry credentials. Backend creates resources with these references and reports results, without provisioning infrastructure or running preflight checks. Git webhook authentication and secret ownership for the backend endpoint remain to be defined.
 
 6. **Disconnected build inputs have clear ownership.** Platform must mirror buildpack builder/run and Shipwright strategy/helper images, maintain runtime artifacts for supported languages, versions and architectures, and configure buildpack package proxies. Users provide Dockerfiles that work with available internal sources. [Runtime inventory](../../../../cnb-builder/docs/runbooks/offline-mirrored-bucket-builder.md#keeping-the-bucket-in-sync-with-the-builder-image); [strategies][i-strategies].
 
@@ -61,6 +63,8 @@ Use this research and the confirmed scope as the basis for the cross-project req
 - **Registry tracking:** Define polling, credentials, status and tag discovery, including how versioned tags such as `v1.2.3` are ordered to select the latest image.
 - **Runtime support:** Define supported architectures and a version policy (for example, the two latest supported versions). Verify buildpack coverage and offline dependencies for all five runtimes.
 - **Build actions and interfaces:** Choose history/logs, rebuild, retry or cancel, and UI/API versus CLI/MCP support. Confirm IBO capabilities before promising each action.
+- **Explicit build requests:** Define how annotation and webhook requests are recorded, deduplicated, queued, acknowledged, and associated with a snapshot of ImageBuild inputs, including requests that arrive while a build is active.
+- **Git webhook ingress:** Define the Capp-owned webhook schema, endpoint and ImageBuild addressing, authentication and secret ownership, validation, retry responses, and authorization boundary. The endpoint targets a named ImageBuild directly; it does not discover resources.
 - **Lifecycle requirements:** Define first-build, failure, retention and unlink/deletion behavior. Decide backup/migration scope, preservation guarantees and restore mechanics.
 - **Release planning:** Inventory builder/run, strategy/helper images and runtime archives against existing registry/bucket contents; establish versions, export ownership and packaging.
 

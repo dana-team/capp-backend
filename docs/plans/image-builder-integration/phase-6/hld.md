@@ -2,11 +2,11 @@
 
 ## Goal and scope
 
-Enable authorized users to configure and observe a namespaced ImageBuild through a dedicated backend resource. The backend configures the ImageBuild custom resource in the cluster and namespace addressed by the API, preserves build intent, and exposes published output for independent Capp deployment and registry tracking. Build execution remains the responsibility of the ImageBuild Operator.
+Enable authorized users to configure and observe a namespaced ImageBuild through a dedicated backend resource, and receive Git webhook requests addressed directly to that resource. ImageBuild is a blueprint: configuration changes do not start builds; explicit requests do. Build execution remains the responsibility of the Image Builder Operator.
 
-**References:** [delivery plan](../plan.md) — Phase 6, *Backend ImageBuild integration*; [requirements](../requirements.md); [research](../research.md); [Phase 2 HLD](../phase-2/hld.md#architecture); [ImageBuild API](https://github.com/dana-team/image-builder-operator/blob/d3c8789effe06e488f3519c44d4a674bc6e51e19/api/v1alpha1/imagebuild_types.go#L56)
+**References:** [delivery plan](../plan.md) — Phase 6, *Backend ImageBuild integration*; [requirements](../requirements.md); [research](../research.md); [Phase 2 HLD](../phase-2/hld.md#architecture); [Phase 5 ImageBuild API and request contract](../phase-5/lld.md#imagebuild-api-contract)
 
-The backend contract includes ImageBuild configuration, status, automatic rebuild on source changes, and an authorized way to submit an on-demand rebuild request. Logs, cancellation, and build-history reconstruction are out of scope for the initial contract. The backend configures the ImageBuild custom resource and observes the status fields provided by the ImageBuild Operator; it does not execute, queue, or deduplicate triggers itself.
+The backend configures the ImageBuild custom resource, exposes operator status, accepts authorized on-demand requests, and provides Capp-owned Git webhook ingress. Logs, cancellation, and build-history reconstruction are out of scope. The backend does not execute builds or discover ImageBuild resources to match webhook events.
 
 ## Architecture
 
@@ -14,23 +14,22 @@ The backend contract includes ImageBuild configuration, status, automatic rebuil
 
 | Component | Responsibility | Boundary |
 |-----------|----------------|----------|
-| ImageBuild API and backend service | Provides the dedicated ImageBuild resource contract, authorizes configuration and observation in the addressed cluster/namespace, and configures the ImageBuild resource. | Does not execute builds, resolve registry tags, provision credentials, or validate platform prerequisites. |
-| ImageBuild resource | Represents the source, build strategy, output image, credentials, and lifecycle observation in its addressed namespace. | Owns build execution and reports build progress and successful-image status. |
+| ImageBuild API and backend service | Manages the named ImageBuild and receives authenticated, Capp-schema Git webhook requests routed to it directly. | Does not execute builds or discover resources to match webhook events. |
+| ImageBuild resource and Operator | Store build intent, process explicit build requests, execute builds, and report observations. | Configuration changes alone do not trigger builds. |
 | Capp API and desired-state tracker | Configures each Capp to consume a published image through the existing image deployment path. | Has no ImageBuild association or lifecycle ownership and does not mix build status into Capp rollout status. |
 | MongoDB desired state | Persists ImageBuild intent needed to recover or inspect it. | Stores desired intent and safe references, not cluster-specific status as durable desired state. |
 | Container App Operator | Consumes the successful output image through the configured static image or registry-tracking path and performs deployment rollout. | Owns image resolution, digest updates, and rollout behavior in each Capp cluster. |
-| Platform build infrastructure | Supplies the OpenShift Builds Operator, Image Builder Operator, trust configuration, mirrors, strategies, and runtime dependencies. | Platform-managed prerequisite; the backend references it but does not provision or preflight it. |
+| Platform build infrastructure | Supplies the OpenShift Builds Operator, Image Builder Operator, trust configuration, mirrors, strategies, and runtime dependencies. | Platform-managed prerequisite; the backend references it but does not provision it. |
 
 ### Main flow
 
-1. An authorized user submits source-build intent to the ImageBuild API, including build mode, output image with its default tag, and credential references. The API path identifies the target cluster and namespace; the payload has no Capp reference.
-2. The ImageBuild API validates the request, checks authorization in the addressed namespace, and persists ImageBuild intent.
-3. The backend configures the ImageBuild custom resource in the addressed namespace without copying secret contents.
-4. The ImageBuild Operator selects the output tag by trigger: ordinary/spec-change and branch-push builds use the configured default, Git tag pushes use the Git tag, and on-demand requests use their requested tag or the default. Trigger tags do not change the configured output image; the operator validates effective tags and publishes one tag per build.
-5. The ImageBuild API observes ImageBuild status and exposes conditions, build references, the latest successful output-image reference/digest, and `onPush` state when provided. It does not persist status, pending webhook events, completed-event deduplication keys, counters, or request annotations as desired state.
-6. A Capp independently configured with the published registry reference consumes that image through its existing static-image or registry-tracking path; a tracked Capp resolves the registry tag locally and applies its configured rollout behavior.
-7. If a build fails, the backend exposes the failure while the operator retains the last successful image observation; a later spec change, configured `OnPush` event, or authorized on-demand request may cause a new operator-managed build. Same-tag publication may replace the image when registry policy permits; deployments requiring a fixed artifact use the observed digest. Failover to another cluster is not part of this phase.
-8. An authorized delete explicitly removes an ImageBuild; Capp configuration and published artifacts remain independent and follow their existing lifecycle and retention policies.
+1. An authorized user creates or updates a namespaced ImageBuild blueprint through the resource API. The route selects the cluster and namespace; the payload has no Capp reference. Configuration changes do not start builds.
+2. The backend validates and persists the intent, then configures the ImageBuild without copying Secret contents.
+3. A Git provider sends a webhook to the Capp backend URL, which identifies the target ImageBuild. The backend authenticates with the provider-neutral shared-token contract, validates the Capp-defined event, derives the output tag from the commit SHA, and appends a request to that ImageBuild's bounded request annotation without discovery. The operator controller processes the request; Phase 5 defines that processing while leaving the provider HTTP handler unchanged.
+4. An authorized user may also submit an on-demand request. Either explicit request is processed by the Image Builder Operator, which builds and publishes the output.
+5. The backend exposes operator conditions, build references, latest successful output, and trigger status without persisting operator-owned trigger state as desired state.
+6. Capps independently consume the published registry reference through existing static-image or tracking behavior. Build failure preserves the last successful ImageBuild observation; tag replacement follows registry policy.
+7. An authorized delete removes only the ImageBuild; Capp configuration and published artifacts remain independent.
 
 ## Key decisions
 
@@ -42,7 +41,7 @@ The ImageBuild runs in the cluster addressed by the ImageBuild API and publishes
 
 ### Keep ImageBuild as a separate backend resource
 
-ImageBuild has an independent lifecycle and status model, so create, status, source-change rebuild configuration, and explicit deletion belong to a dedicated ImageBuild API. There is no Capp association: Capp image configuration independently identifies the published output. Explicit retry and cancel actions are not exposed because the pinned operator API does not define them.
+ImageBuild has an independent lifecycle and status model, so configuration, status, explicit build requests, and deletion belong to a dedicated ImageBuild API. There is no Capp association: Capp image configuration independently identifies the published output. Explicit retry and cancel actions are not exposed because the pinned operator API does not define them.
 
 **Tradeoff:** The backend cannot provide immediate retry or cancellation controls without a future ImageBuild Operator API extension.
 
@@ -51,6 +50,10 @@ ImageBuild has an independent lifecycle and status model, so create, status, sou
 The backend prevents multiple active ImageBuild resources in the same cluster from owning the same configured output repository/publication boundary. This initial ownership check is cluster-scoped; separate clusters are not coordinated, so operators must avoid configuring the same repository in multiple clusters when exclusive ownership is required. Within one ImageBuild, Phase 5 permits multiple triggers to target the same tag; the last successful publish determines the registry pointer when registry policy permits replacement. The backend does not infer release immutability from tag names. Failover is excluded because selecting or coordinating another builder adds placement, duplicate-publication, credential, and cleanup complexity without being required for the initial feature.
 
 **Tradeoff:** A prolonged outage of the selected build cluster blocks rebuilding until that cluster recovers or a separate migration/placement capability is introduced.
+
+### Route webhooks directly to an ImageBuild
+
+The webhook URL identifies the target cluster, namespace, and ImageBuild name. The Capp backend validates the request against the target resource and records its build request directly; it does not list or discover ImageBuilds by repository or branch. The endpoint uses a Capp-defined event schema and provider-neutral shared-token contract, independent of the Image Builder Operator's webhook implementation. GitLab is the initial provider; its token-header mapping is specified in the Phase 6 LLD.
 
 ### Store build intent as recoverable desired state
 
@@ -65,7 +68,7 @@ Invalid source/build-mode combinations, unauthorized operations, missing require
 ## Rollout stages
 
 1. **Expose the dedicated ImageBuild resource** — Add the backend contract for configuring and observing an ImageBuild in a route-selected cluster and namespace.
-2. **Configure automatic and on-demand rebuild** — Persist the `OnPush` configuration and expose an authorized on-demand rebuild request while preserving operator ownership of trigger queues and the one-active-builder-per-repository boundary.
+2. **Accept explicit build requests** — Expose an authorized on-demand request and direct Git webhook ingress for a named ImageBuild; configuration changes alone do not trigger builds.
 3. **Expose successful builds to Capp deployment** — Persist the output-image relationship and integrate it with static-image or registry-tracking deployment behavior.
 4. **Preserve and recover build intent** — Carry ImageBuild configuration through desired-state recovery, rollback, and ImageBuild migration without introducing automatic cross-cluster failover.
 
