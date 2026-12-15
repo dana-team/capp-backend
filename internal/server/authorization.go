@@ -115,6 +115,9 @@ func newAuthorization(cfg *config.Config, mgr cluster.ClusterManager, originConf
 		}
 		a.workers = append(a.workers, a.robots.Run)
 		a.robotTargets = make(map[string]robots.Target, len(cfg.Clusters))
+		for _, administration := range a.administration {
+			administration.EnableRobotCleanup()
+		}
 		for _, target := range cfg.Clusters {
 			a.robotTargets[target.Name] = robots.Target{Client: origin.Resources, PolicyNamespace: target.Authorization.PolicyNamespace}
 		}

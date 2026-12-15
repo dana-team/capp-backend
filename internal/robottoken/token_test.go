@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// scannerPattern is the regex the package documentation gives secret scanners.
+// scannerPattern is the regex docs/robots.md gives secret scanners.
 var scannerPattern = regexp.MustCompile(`^capp_rbt_[a-z2-7]{26}_[A-Za-z0-9_-]{43}$`)
 
 func TestNewAndParse(t *testing.T) {

@@ -92,6 +92,22 @@ Use the namespace HTTP API for operator membership/quota workflows and full bind
 
 ---
 
+## CI with a robot token
+
+In backend-policy deployments with robots enabled, a pipeline uses a robot token
+(`capp_rbt_...`) instead of a user login. Set `CAPP_SERVER` and `CAPP_TOKEN` (plus
+`CAPP_CLUSTER` and `CAPP_NAMESPACE`); with both set, cappctl needs no context and no
+`cappctl login`, and it never parses the token:
+
+```bash
+CAPP_SERVER=https://capp-backend.example.com CAPP_TOKEN="$ROBOT_TOKEN" \
+  CAPP_CLUSTER=prod CAPP_NAMESPACE=team-a \
+  cappctl update capps my-app --image ghcr.io/myorg/my-app:v1.3.0
+```
+
+Do not import a robot token with `cappctl login --token`. Creating, rotating and deleting
+robots is done in the UI or through the API; see [robots](robots.md).
+
 ## Global Flags
 
 These flags apply to every command.
