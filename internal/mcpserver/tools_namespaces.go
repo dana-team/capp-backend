@@ -55,6 +55,7 @@ type namespaceAddUsersInput struct {
 func (NamespaceToolSet) Register(s *mcp.Server, be *Backend) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "namespace_list",
+		Annotations: readOnly("List namespaces"),
 		Description: "List CAPP-enabled namespaces the caller can access on a cluster, and whether the caller can create new ones.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in namespaceListInput) (*mcp.CallToolResult, ns.NamespaceListResponse, error) {
 		c, err := be.Client(ctx)
@@ -70,6 +71,7 @@ func (NamespaceToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "namespace_get",
+		Annotations: readOnly("Get namespace"),
 		Description: "Get a CAPP-enabled namespace's details and resource quota. Users lists capp-user RoleBinding users in Kubernetes authorization mode, or direct editors in backend-policy mode, which also returns full policy bindings when available.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in namespaceAddUsersInput) (*mcp.CallToolResult, ns.NamespaceItem, error) {
 		c, err := be.Client(ctx)
@@ -85,6 +87,7 @@ func (NamespaceToolSet) Register(s *mcp.Server, be *Backend) {
 	})
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "namespace_create",
+		Annotations: additive("Create namespace", false),
 		Description: "Create a CAPP-enabled namespace with optional quota and membership. Kubernetes authorization mode grants users the capp-user role and requires namespace creation permission. Backend-policy mode requires a configured operator; supply users for direct editor grants or bindings for explicit User/Group viewer/editor grants, never both.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in namespaceCreateInput) (*mcp.CallToolResult, ns.NamespaceItem, error) {
 		c, err := be.Client(ctx)
@@ -101,6 +104,7 @@ func (NamespaceToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "namespace_delete",
+		Annotations: destructive("Delete namespace", true),
 		Description: "Delete a CAPP-enabled namespace. If it still contains Capps, the server rejects the request with a conflict error. Backend-policy mode requires a configured operator and also cleans up the owned policy; retries while the namespace is terminating can finish policy cleanup. Namespace deletion is irreversible.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in namespaceDeleteInput) (*mcp.CallToolResult, namespaceDeleteOutput, error) {
 		c, err := be.Client(ctx)
@@ -116,6 +120,7 @@ func (NamespaceToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "namespace_update",
+		Annotations: destructive("Replace namespace quota and members", true),
 		Description: "Update a namespace's quota and membership; omitted fields stay unchanged and quota decreases below usage are rejected. Kubernetes authorization mode replaces capp-user RoleBinding users. Backend-policy mode requires a configured operator: users replaces only direct editors, preserving viewers and Group grants; bindings replaces all grants. Supply users or bindings, never both; policyResourceVersion detects stale policy edits. Use namespace_add_users to append users.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in namespaceUpdateInput) (*mcp.CallToolResult, ns.NamespaceItem, error) {
 		c, err := be.Client(ctx)
@@ -132,6 +137,7 @@ func (NamespaceToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "namespace_add_users",
+		Annotations: additive("Add namespace users", true),
 		Description: "Add users without removing existing grants. Kubernetes authorization mode requires an existing capp-user RoleBinding. Backend-policy mode requires a configured operator and an existing valid policy, and adds direct editor grants. Use namespace_update to initialize missing membership or repair an invalid policy with full bindings in backend-policy mode.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in namespaceAddUsersInput) (*mcp.CallToolResult, ns.NamespaceItem, error) {
 		c, err := be.Client(ctx)

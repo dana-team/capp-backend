@@ -78,6 +78,7 @@ type cappRolloutStrategyRemoveInput struct {
 func (CappToolSet) Register(s *mcp.Server, be *Backend) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "capp_list",
+		Annotations: readOnly("List Capps"),
 		Description: "List Capps on a cluster, optionally restricted to one namespace.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappListInput) (*mcp.CallToolResult, capps.CappListResponse, error) {
 		c, err := be.Client(ctx)
@@ -97,6 +98,7 @@ func (CappToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "capp_get",
+		Annotations: readOnly("Get Capp"),
 		Description: "Get one Capp by name, including its resolved resources and status conditions.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappGetInput) (*mcp.CallToolResult, capps.CappResponse, error) {
 		c, err := be.Client(ctx)
@@ -113,6 +115,7 @@ func (CappToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "capp_create",
+		Annotations: additive("Create Capp", false),
 		Description: "Create a new Capp. Set either size (small|medium|large) or customResources, not both. Set either image for static mode or imageUpdate for tracked mode; they are mutually exclusive. imageUpdate uses a same-namespace Secret name, never Secret data, and exactly one of tag or semver.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappCreateInput) (*mcp.CallToolResult, capps.CappResponse, error) {
 		c, err := be.Client(ctx)
@@ -129,6 +132,7 @@ func (CappToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "capp_update",
+		Annotations: destructive("Replace Capp", true),
 		Description: cappUpdateDescription + " image and imageUpdate are mutually exclusive; imageUpdate accepts a same-namespace Secret name and exactly one of tag or semver, never Secret data.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappUpdateInput) (*mcp.CallToolResult, capps.CappResponse, error) {
 		c, err := be.Client(ctx)
@@ -145,6 +149,7 @@ func (CappToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "capp_delete",
+		Annotations: destructive("Delete Capp", true),
 		Description: "Delete a Capp. This is irreversible.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappDeleteInput) (*mcp.CallToolResult, cappDeleteOutput, error) {
 		c, err := be.Client(ctx)
@@ -160,6 +165,7 @@ func (CappToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "capp_migrate",
+		Annotations: destructive("Migrate Capp", false),
 		Description: "Migrate a Capp and its managed Secrets/ConfigMaps to a different cluster or namespace. When deleteSource is true the original Capp is removed after a successful copy — this is irreversible.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappMigrateInput) (*mcp.CallToolResult, capps.MigrateResponse, error) {
 		c, err := be.Client(ctx)
@@ -176,6 +182,7 @@ func (CappToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "capp_rollout",
+		Annotations: destructive("Promote, abort or retry rollout", false),
 		Description: "Act on a Capp's staged rollout. action is one of promote (send the candidate 100% of traffic), abort (return all traffic to the stable revision) or retry (restart a Failed, RolledBack or Aborted rollout, or one held by a strategy change). revision must be the current status.rollout.candidateRevision from capp_get. The operator applies the action asynchronously, so check status.rollout with capp_get for the result. An action the status shows cannot apply returns a conflict. A promote of a candidate that is not Ready is accepted, then rejected only by a Warning event on the Capp.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappRolloutInput) (*mcp.CallToolResult, capps.CappResponse, error) {
 		c, err := be.Client(ctx)
@@ -192,6 +199,7 @@ func (CappToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "capp_rollout_strategy_remove",
+		Annotations: destructive("Remove rollout strategy", true),
 		Description: "Remove a Capp's rollout strategy. This moves live traffic: a Ready candidate that is rolling out is promoted to 100%, otherwise traffic is pinned to the stable revision until a newer revision is Ready. To stop a rollout and keep the strategy, use capp_rollout with action abort.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappRolloutStrategyRemoveInput) (*mcp.CallToolResult, capps.CappResponse, error) {
 		c, err := be.Client(ctx)

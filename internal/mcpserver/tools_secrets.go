@@ -70,6 +70,7 @@ type secretGetInput struct {
 func (SecretToolSet) Register(s *mcp.Server, be *Backend) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "secret_list",
+		Annotations: readOnly("List Secrets"),
 		Description: "List capp-managed Secrets on a cluster, optionally restricted to one namespace. Returns metadata only (name, type, labels, data key names, etc.) — secret values are never included.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in secretListInput) (*mcp.CallToolResult, secretListOutput, error) {
 		c, err := be.Client(ctx)
@@ -93,6 +94,7 @@ func (SecretToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "secret_get",
+		Annotations: readOnly("Get Secret metadata"),
 		Description: "Get metadata for one capp-managed Secret by name (name, type, labels, data key names, etc.). Secret values are never included.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in secretGetInput) (*mcp.CallToolResult, secretMeta, error) {
 		c, err := be.Client(ctx)
@@ -109,6 +111,7 @@ func (SecretToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "secret_bound",
+		Annotations: readOnly("List Capps bound to Secret"),
 		Description: "List the Capps that reference a capp-managed Secret (env, envFrom, volumes, imagePullSecrets, log shipping password). boundCapps blocks deleting it; toReload is the subset restarted when its data changes (Capps with reloadOnBoundResourceChange enabled that use it in their pods).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in secretGetInput) (*mcp.CallToolResult, boundcapps.Response, error) {
 		c, err := be.Client(ctx)

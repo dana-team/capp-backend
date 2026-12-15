@@ -106,16 +106,19 @@ func (DriftToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drift_revert",
+		Annotations: destructive("Revert drift", false),
 		Description: "Make an object match its recorded desired state again: undo the changes listed in drift.fields, or create a missing object again. This changes the cluster and discards the live changes, so ask the user first. Send drift.generation and drift.liveVersion exactly as the get or list tool returned them; when the object or its desired state changed since, the call fails with DRIFT_DETECTED and the current drift, which must be shown to the user again. Reverting a Capp rolls out a new revision; reverting a namespace resets its quota and membership.",
 	}, action(drift.OnDriftRevert))
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drift_accept",
+		Annotations: destructive("Accept drift", false),
 		Description: "Record the live object as its new desired state, keeping the changes listed in drift.fields. Only the backup changes, never the cluster. For a missing object this stops reporting it as missing. Ask the user first: the previous desired state is not kept. Send drift.generation and drift.liveVersion exactly as returned; on DRIFT_DETECTED show the current drift to the user again.",
 	}, action(drift.OnDriftAccept))
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "drift_adopt",
+		Annotations: additive("Adopt namespace into desired state", true),
 		Description: "Record the current state of every Capp, ConfigMap and Secret in a namespace that has no desired state yet (drift state unmanaged). It never replaces an existing desired state and can be repeated. Objects are taken as they are, including changes made by hand. If it fails partway, the error lists what was adopted; repeat the call to adopt the rest.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in driftAdoptInput) (*mcp.CallToolResult, drift.AdoptResponse, error) {
 		c, err := be.Client(ctx)

@@ -37,6 +37,7 @@ type cappRollbackInput struct {
 func (CappRevisionToolSet) Register(s *mcp.Server, be *Backend) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "list_capp_revisions",
+		Annotations: readOnly("List Capp revisions"),
 		Description: "List the revision history of a Capp, newest first. Each revision is a snapshot of the Capp's spec, labels and annotations recorded by the operator on every change.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappRevisionListInput) (*mcp.CallToolResult, capps.CappRevisionListResponse, error) {
 		c, err := be.Client(ctx)
@@ -53,6 +54,7 @@ func (CappRevisionToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_capp_revision",
+		Annotations: readOnly("Get Capp revision"),
 		Description: "Get one revision of a Capp by its revision number, including the spec, labels and annotations captured in that revision.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappRevisionGetInput) (*mcp.CallToolResult, capps.CappRevisionResponse, error) {
 		c, err := be.Client(ctx)
@@ -69,6 +71,7 @@ func (CappRevisionToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "rollback_capp",
+		Annotations: destructive("Roll back Capp", false),
 		Description: "Roll a Capp back to a previous revision. This overwrites the live Capp's spec, labels and annotations with that revision's values; the operator then records the result as a new revision. Rolling back to a revision with no rollout strategy removes the current one, which can move live traffic (see capp_rollout_strategy_remove).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cappRollbackInput) (*mcp.CallToolResult, capps.CappResponse, error) {
 		c, err := be.Client(ctx)
