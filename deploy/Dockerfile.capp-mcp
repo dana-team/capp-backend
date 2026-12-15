@@ -9,6 +9,9 @@ ARG BINARY=builder
 # ── Stage 1a: Build from source ───────────────────────────────────────────────
 FROM golang:1.27 AS builder
 
+# VERSION becomes the version of the Claude plugin capp-mcp serves.
+ARG VERSION=dev
+
 WORKDIR /workspace
 
 COPY . .
@@ -20,7 +23,7 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -ldflags="-s -w" -o bin/capp-mcp ./cmd/mcp/...
+    go build -ldflags="-s -w -X main.version=${VERSION}" -o bin/capp-mcp ./cmd/mcp/...
 
 # ── Stage 1b: Prebuilt binary ─────────────────────────────────────────────────
 FROM scratch AS prebuilt
