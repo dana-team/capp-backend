@@ -1664,6 +1664,17 @@ components:
           type: [integer, "null"]
           minimum: 1
           example: 5
+        activationScale:
+          type: [integer, "null"]
+          minimum: 1
+          description: >-
+            Minimum number of replicas the Capp starts when it scales up from
+            zero. Applies only while `minReplicas` is unset (0 counts as set).
+            When omitted, the cluster's default is used. The operator rejects a
+            value above the cluster's `maxActivationScale` or above
+            `maxReplicas`. Requires container-app-operator v1.1.1 or later on
+            the cluster; an older CRD silently drops the field.
+          example: 2
         scaleDelaySeconds:
           type: [integer, "null"]
           minimum: 0

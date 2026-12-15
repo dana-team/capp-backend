@@ -128,6 +128,29 @@ func TestUpdate_ContainerPort(t *testing.T) {
 	assert.Equal(t, int32Ptr(9000), received.ContainerPort)
 }
 
+func TestActivationScaleFlag(t *testing.T) {
+	var received apitypes.CappRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodGet {
+			received = apitypes.CappRequest{}
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&received))
+		}
+		json.NewEncoder(w).Encode(apitypes.CappResponse{Name: "my-app", Image: "img:v1"}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	create, _ := newCreateCmd(t, srv.URL, "c1", "ns1")
+	create.SetArgs([]string{"capps", "--name", "my-app", "--image", "img:v1", "--activation-scale", "2"})
+	require.NoError(t, create.Execute())
+	assert.Equal(t, int32Ptr(2), received.ScaleSpec.ActivationScale)
+
+	update, _ := newUpdateCmd(t, srv.URL, "c1", "ns1")
+	update.SetArgs([]string{"capps", "my-app", "--activation-scale", "3"})
+	require.NoError(t, update.Execute())
+	assert.Equal(t, int32Ptr(3), received.ScaleSpec.ActivationScale)
+}
+
 // newMigrateCmd builds a minimal migrate cobra tree wired to a test HTTP server.
 func newMigrateCmd(t *testing.T, serverURL, cluster, namespace, outputFmt string) (*cobra.Command, *bytes.Buffer) {
 	t.Helper()

@@ -77,6 +77,7 @@ func ToK8s(req CappRequest, existing *cappv1alpha1.Capp, namespace string, sizes
 		Metric:            req.ScaleSpec.Metric,
 		MinReplicas:       req.ScaleSpec.MinReplicas,
 		MaxReplicas:       req.ScaleSpec.MaxReplicas,
+		ActivationScale:   req.ScaleSpec.ActivationScale,
 		ScaleDelaySeconds: req.ScaleSpec.ScaleDelaySeconds,
 	}
 
@@ -407,6 +408,7 @@ func BareFromK8s(meta metav1.ObjectMeta, spec cappv1alpha1.CappSpec, sizes confi
 			Metric:            spec.ScaleSpec.Metric,
 			MinReplicas:       spec.ScaleSpec.MinReplicas,
 			MaxReplicas:       spec.ScaleSpec.MaxReplicas,
+			ActivationScale:   spec.ScaleSpec.ActivationScale,
 			ScaleDelaySeconds: spec.ScaleSpec.ScaleDelaySeconds,
 		},
 		State: spec.State,
