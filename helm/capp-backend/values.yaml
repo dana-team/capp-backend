@@ -59,6 +59,10 @@ config:
       caCert: ""           # base64-encoded PEM CA bundle (optional)
       clientId: ""         # OAuth client ID registered in OpenShift
       redirectUri: ""      # Frontend callback URL
+      # Further exact callback URLs a caller may use, such as capp-mcp's
+      # https://<capp-mcp host>/oauth/callback for the Claude connector.
+      # Each is also registered on the service-account OAuth client.
+      additionalRedirectUris: []
       scopes:
         - "user:info"
         - "user:check-access"

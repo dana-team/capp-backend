@@ -69,6 +69,8 @@ auth:
   #     clientId: "capp-backend"
   #     clientSecret: ""          # inject via CAPP_AUTH_OPENSHIFT_CLIENTSECRET
   #     redirectUri: "https://console.example.com/auth/callback"
+  #     # exact extra callbacks, e.g. capp-mcp's login for Claude connectors
+  #     additionalRedirectUris: ["https://capp-mcp.example.com/oauth/callback"]
   #     scopes: ["user:info", "user:check-access"]
   #     tokenCacheTTLSeconds: 60
 
