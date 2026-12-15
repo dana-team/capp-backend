@@ -275,6 +275,11 @@ type FunctionRequest struct {
 
 	// Advanced overrides the execution defaults. Optional.
 	Advanced *FunctionAdvanced `json:"advanced,omitempty"`
+
+	// Labels are the client's labels on the Function, under
+	// common.ClientLabelPrefixes only. On update, omitted keeps them and sent
+	// replaces the client's labels.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // FunctionBuild is the build state of the function's code.
@@ -300,6 +305,8 @@ type FunctionResponse struct {
 	CreatedAt       string `json:"createdAt,omitempty"`
 	UID             string `json:"uid,omitempty"`
 	ResourceVersion string `json:"resourceVersion,omitempty"`
+
+	Labels map[string]string `json:"labels,omitempty"`
 
 	Pool             string            `json:"pool"`
 	Source           FunctionSource    `json:"source"`

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dana-team/capp-backend/internal/resources/clientlabels"
+
 	"github.com/dana-team/capp-backend/internal/apierrors"
 	"github.com/dana-team/capp-backend/internal/cfuncsource"
 	"github.com/dana-team/capp-backend/internal/config"
@@ -129,14 +131,25 @@ func (h *Handler) list(c *gin.Context) {
 		return
 	}
 
+	sel, ok := clientlabels.Selector(c)
+	if !ok {
+		return
+	}
 	var (
 		functions    fissionv1.FunctionList
 		packages     fissionv1.PackageList
 		httpTriggers fissionv1.HTTPTriggerList
 		timeTriggers fissionv1.TimeTriggerList
 	)
-	if err := listTogether(c.Request.Context(), k8sClient, client.InNamespace(c.Param("namespace")),
-		&functions, &packages, &httpTriggers, &timeTriggers); err != nil {
+	inNamespace := client.InNamespace(c.Param("namespace"))
+	group, ctx := errgroup.WithContext(c.Request.Context())
+	// The selector picks functions; their packages and triggers carry no
+	// labels and are joined to them by name.
+	group.Go(func() error { return k8sClient.List(ctx, &functions, inNamespace, clientlabels.ListOption(nil, sel)) })
+	group.Go(func() error {
+		return listTogether(ctx, k8sClient, inNamespace, &packages, &httpTriggers, &timeTriggers)
+	})
+	if err := group.Wait(); err != nil {
 		apierrors.Respond(c, err)
 		return
 	}
@@ -320,7 +333,8 @@ func (h *Handler) update(c *gin.Context) {
 		return
 	}
 	behind := pointAtCode(existing.Function, wanted.Function, wanted.Package)
-	if behind || !apiequality.Semantic.DeepEqual(existing.Function.Spec, wanted.Function.Spec) {
+	if behind || !apiequality.Semantic.DeepEqual(existing.Function.Spec, wanted.Function.Spec) ||
+		!maps.Equal(existing.Function.Labels, wanted.Function.Labels) {
 		if err := updateOverStatusWrites(ctx, k8sClient, wanted.Function); err != nil {
 			apierrors.Respond(c, err)
 			return

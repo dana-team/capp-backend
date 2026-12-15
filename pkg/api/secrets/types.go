@@ -18,11 +18,19 @@ type SecretRequest struct {
 	Type string `json:"type,omitempty"`
 	// Data is the key-value data stored in the secret (plain-text values; the API server handles base64 encoding).
 	Data map[string]string `json:"data,omitempty"`
+
+	// Labels are the client's labels, under common.ClientLabelPrefixes only.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 type SecretUpdateRequest struct {
 	// Data is the key-value data stored in the secret.
 	Data map[string]string `json:"data,omitempty"`
+
+	// Labels are the client's labels, under common.ClientLabelPrefixes only.
+	// Omitted, the object's labels are kept; sent, they replace the client's
+	// labels (an empty object removes them).
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 type SecretResponse struct {

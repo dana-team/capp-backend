@@ -16,6 +16,7 @@ import (
 func fullFunctionRequest() FunctionRequest {
 	return FunctionRequest{
 		Name:           "shop",
+		Labels:         map[string]string{"studio.rcs.dana.io/app": "shop"},
 		Pool:           "py",
 		Source:         FunctionSource{URL: "https://git.example/team/functions.git", Ref: "main", Path: "shop", Build: new(true)},
 		Entrypoint:     "main.handle",
@@ -64,6 +65,7 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, "Function", fn.Kind)
 		assert.Equal(t, req.Name, fn.Name, "Name not written by ToK8s")
 		assert.Equal(t, "ns1", fn.Namespace)
+		assert.Equal(t, req.Labels, fn.Labels, "Labels not written by ToK8s")
 		assert.Equal(t, req.Pool, fn.Spec.Environment.Name, "Pool not written by ToK8s")
 		assert.Equal(t, "ns1", fn.Spec.Environment.Namespace)
 		assert.Equal(t, req.Entrypoint, fn.Spec.Package.FunctionName, "Entrypoint not written by ToK8s")
