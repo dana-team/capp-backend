@@ -171,6 +171,7 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 		size              string
 		minReplicas       int
 		maxReplicas       int
+		activationScale   int
 		scaleDelaySeconds int
 		containerName     string
 		containerPort     int32
@@ -243,29 +244,21 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 				cappSize = apitypes.CappSize(size)
 			}
 
-			scaleSpec := apitypes.ScaleSpec{Metric: metric}
-			if cmd.Flags().Changed("min-replicas") {
-				scaleSpec.MinReplicas = int32Ptr(minReplicas)
-			}
-			if cmd.Flags().Changed("max-replicas") {
-				scaleSpec.MaxReplicas = int32Ptr(maxReplicas)
-			}
-			if cmd.Flags().Changed("scale-delay-seconds") {
-				scaleSpec.ScaleDelaySeconds = int32Ptr(scaleDelaySeconds)
-			}
-
 			req := apitypes.CappRequest{
 				Name:          name,
 				Image:         image,
 				ImageUpdate:   imageUpdate,
 				Size:          cappSize,
-				ScaleSpec:     scaleSpec,
-				State:         cappState,
 				ContainerName: containerName,
 				Env:           envVars,
 
 				ReloadOnBoundResourceChange: reloadOnChange,
 			}
+			applyScalingFlags(cmd, &req, scalingFlagValues{
+				metric: metric, state: cappState, minReplicas: minReplicas,
+				maxReplicas: maxReplicas, activationScale: activationScale,
+				scaleDelaySeconds: scaleDelaySeconds,
+			})
 			if cmd.Flags().Changed(containerPortFlag) {
 				req.ContainerPort = &containerPort
 			}
@@ -305,6 +298,7 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 	cmd.Flags().StringVar(&cappState, "state", "", "state: enabled|disabled")
 	cmd.Flags().IntVar(&minReplicas, "min-replicas", 0, "minimum replica count (unset if not passed)")
 	cmd.Flags().IntVar(&maxReplicas, "max-replicas", 0, "maximum replica count (unset if not passed)")
+	cmd.Flags().IntVar(&activationScale, "activation-scale", 0, "replicas to start when scaling up from zero, at least 1; applies only without --min-replicas (cluster default if not passed)")
 	cmd.Flags().IntVar(&scaleDelaySeconds, "scale-delay-seconds", 0, "delay before scaling down to zero (unset if not passed)")
 	cmd.Flags().StringVar(&containerName, "container-name", "", "container name")
 	addContainerPortFlag(cmd, &containerPort)
@@ -330,6 +324,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 		size              string
 		minReplicas       int
 		maxReplicas       int
+		activationScale   int
 		scaleDelaySeconds int
 		containerName     string
 		containerPort     int32
@@ -418,7 +413,8 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 			}
 			applyScalingFlags(cmd, &req, scalingFlagValues{
 				metric: metric, state: cappState, minReplicas: minReplicas,
-				maxReplicas: maxReplicas, scaleDelaySeconds: scaleDelaySeconds,
+				maxReplicas: maxReplicas, activationScale: activationScale,
+				scaleDelaySeconds: scaleDelaySeconds,
 			})
 			if err := applyContainerFlags(cmd, &req, containerFlagValues{
 				containerName: containerName, containerPort: containerPort,
@@ -458,6 +454,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 	cmd.Flags().StringVar(&cappState, "state", "", "state: enabled|disabled")
 	cmd.Flags().IntVar(&minReplicas, "min-replicas", 0, "minimum replica count")
 	cmd.Flags().IntVar(&maxReplicas, "max-replicas", 0, "maximum replica count")
+	cmd.Flags().IntVar(&activationScale, "activation-scale", 0, "replicas to start when scaling up from zero, at least 1; applies only while the Capp has no minimum replica count")
 	cmd.Flags().IntVar(&scaleDelaySeconds, "scale-delay-seconds", 0, "delay before scaling down to zero")
 	cmd.Flags().StringVar(&containerName, "container-name", "", "container name")
 	addContainerPortFlag(cmd, &containerPort)
@@ -503,8 +500,9 @@ func applyImageFlags(cmd *cobra.Command, req *apitypes.CappRequest, values image
 }
 
 type scalingFlagValues struct {
-	metric, state                               string
-	minReplicas, maxReplicas, scaleDelaySeconds int
+	metric, state                      string
+	minReplicas, maxReplicas           int
+	activationScale, scaleDelaySeconds int
 }
 
 func applyScalingFlags(cmd *cobra.Command, req *apitypes.CappRequest, values scalingFlagValues) {
@@ -519,6 +517,9 @@ func applyScalingFlags(cmd *cobra.Command, req *apitypes.CappRequest, values sca
 	}
 	if cmd.Flags().Changed("max-replicas") {
 		req.ScaleSpec.MaxReplicas = int32Ptr(values.maxReplicas)
+	}
+	if cmd.Flags().Changed("activation-scale") {
+		req.ScaleSpec.ActivationScale = int32Ptr(values.activationScale)
 	}
 	if cmd.Flags().Changed("scale-delay-seconds") {
 		req.ScaleSpec.ScaleDelaySeconds = int32Ptr(values.scaleDelaySeconds)

@@ -16,7 +16,7 @@ import (
 // new field through ToK8s/FromK8s — otherwise the round-trip assertions break.
 func fullCappRequest() CappRequest {
 	timeout := int64(30)
-	min, max, delay := int32(1), int32(5), int32(60)
+	min, max, activation, delay := int32(1), int32(5), int32(2), int32(60)
 	port := int32(3000)
 	canary, full := int64(10), int64(100)
 	return CappRequest{
@@ -33,6 +33,7 @@ func fullCappRequest() CappRequest {
 			Metric:            "concurrency",
 			MinReplicas:       &min,
 			MaxReplicas:       &max,
+			ActivationScale:   &activation,
 			ScaleDelaySeconds: &delay,
 		},
 		Env: []EnvVar{
@@ -91,6 +92,7 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, req.ScaleSpec.Metric, capp.Spec.ScaleSpec.Metric, "ScaleSpec.Metric not written by ToK8s")
 		assert.Equal(t, req.ScaleSpec.MinReplicas, capp.Spec.ScaleSpec.MinReplicas, "ScaleSpec.MinReplicas not written by ToK8s")
 		assert.Equal(t, req.ScaleSpec.MaxReplicas, capp.Spec.ScaleSpec.MaxReplicas, "ScaleSpec.MaxReplicas not written by ToK8s")
+		assert.Equal(t, req.ScaleSpec.ActivationScale, capp.Spec.ScaleSpec.ActivationScale, "ScaleSpec.ActivationScale not written by ToK8s")
 		assert.Equal(t, req.ScaleSpec.ScaleDelaySeconds, capp.Spec.ScaleSpec.ScaleDelaySeconds, "ScaleSpec.ScaleDelaySeconds not written by ToK8s")
 		assert.Equal(t, req.RouteSpec.Hostname, capp.Spec.RouteSpec.Hostname, "RouteSpec.Hostname not written by ToK8s")
 		assert.Equal(t, req.RouteSpec.TLSEnabled, capp.Spec.RouteSpec.TlsEnabled, "RouteSpec.TLSEnabled not written by ToK8s")
@@ -180,7 +182,7 @@ func TestCappSpecFieldsHandled(t *testing.T) {
 			name: "ScaleSpec",
 			typ:  reflect.TypeOf(cappv1alpha1.ScaleSpec{}),
 			handled: map[string]string{
-				"Metric": "", "MinReplicas": "", "MaxReplicas": "", "ScaleDelaySeconds": "",
+				"Metric": "", "MinReplicas": "", "MaxReplicas": "", "ActivationScale": "", "ScaleDelaySeconds": "",
 			},
 		},
 		{

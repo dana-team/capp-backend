@@ -3,7 +3,7 @@ module github.com/dana-team/capp-backend
 go 1.27.1
 
 require (
-	github.com/dana-team/container-app-operator v1.1.0
+	github.com/dana-team/container-app-operator v1.1.1
 	github.com/fission/fission v1.27.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-asn1-ber/asn1-ber v1.5.8
@@ -66,7 +66,7 @@ require (
 	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/cloudwego/base64x v0.1.6 // indirect
 	github.com/crossplane/crossplane-runtime/v2 v2.4.0 // indirect
-	github.com/crossplane/crossplane/apis/v2 v2.4.3 // indirect
+	github.com/crossplane/crossplane/apis/v2 v2.5.0 // indirect
 	github.com/crossplane/upjet/v2 v2.4.1-0.20260911065406-6d9f367b87f4 // indirect
 	github.com/cyphar/filepath-securejoin v0.6.1 // indirect
 	github.com/dana-team/nfspvc-operator v0.5.3 // indirect
@@ -210,9 +210,9 @@ require (
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
-	k8s.io/apiextensions-apiserver v0.37.0 // indirect
-	k8s.io/code-generator v0.37.0 // indirect
-	k8s.io/component-base v0.37.0 // indirect
+	k8s.io/apiextensions-apiserver v0.37.1 // indirect
+	k8s.io/code-generator v0.37.1 // indirect
+	k8s.io/component-base v0.37.1 // indirect
 	k8s.io/gengo/v2 v2.0.0-20260408192533-25e2208e0dc3 // indirect
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
 	knative.dev/networking v0.0.0-20261026130131-cfc431598730 // indirect
