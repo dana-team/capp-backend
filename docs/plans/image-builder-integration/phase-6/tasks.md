@@ -42,18 +42,18 @@
 
 **Problem:** Git providers need a Capp-owned endpoint that addresses one ImageBuild directly without changing the Image Builder Operator webhook implementation or discovering matching resources.
 
-**Outcome:** Add an authenticated endpoint for GitLab standard push events and route each accepted event to the ImageBuild named in the URL.
+**Outcome:** Add an authenticated endpoint with a defined JSON tag payload and route each accepted request to the ImageBuild named in the URL.
 
 **Done when:**
 
-- The endpoint identifies the cluster, namespace, and ImageBuild in its path and accepts GitLab's standard push-event payload without requiring a Capp-specific schema or body transformation.
+- The endpoint identifies the cluster, namespace, and ImageBuild in its path and requires the JSON payload `{"tag":"release-1"}`. `tag` must be present, be a string, and satisfy container image tag rules; use it unchanged. Ignore unknown fields.
 - Authenticate using a Capp-backend webhook token stored in Capp-backend's own secret configuration, separate from `ImageBuild.spec.onPush.webhookSecretRef`. GitLab is the initial provider and sends the token in `X-Gitlab-Token`.
-- Accept branch pushes (`refs/heads/...`) and Git tag pushes (`refs/tags/...`). Derive the output tag from the ref name after the prefix and reject names that are invalid container image tags; do not derive the tag from a commit SHA.
-- Write only the derived tag to the named ImageBuild's single rebuild-request annotation using a resource-version-aware update. Never overwrite a different pending tag; return a retryable response if the annotation slot or operator queue is full.
-- The operator accepts the tag and builds its configured Git revision and captured inputs. The event ref selects the output tag, not the source revision; repeated pushes to the same ref reuse the same output tag.
+- Validate the supplied tag and reject missing, non-string, or invalid values. Do not derive the output tag from Git `ref`, branch, Git tag, or commit SHA.
+- Write only the supplied tag to the named ImageBuild's single rebuild-request annotation using a resource-version-aware update. Never overwrite a different pending tag; return a retryable response if the annotation slot or operator queue is full.
+- The operator accepts the tag and builds its configured Git revision and captured inputs. The supplied tag selects the output tag, not the source revision.
 - Acknowledge only after the annotation update is durable. A repeat delivery with the same tag while it remains pending is already accepted; after consumption, a repeated delivery may request another build.
 - Use Capp-backend's configured secret source for webhook authentication and its cluster client only to update the named ImageBuild's rebuild-request annotation; do not discover other resources or modify the existing operator provider webhook.
-- Focused endpoint coverage includes branch and tag push mapping, malformed/unsupported refs, invalid derived tags, unauthorized requests, named-resource-not-found, same-tag-pending, different-tag-pending, and full-queue cases.
+- Focused endpoint coverage includes valid tag acceptance, missing/non-string/invalid tags, malformed JSON, unauthorized requests, named-resource-not-found, same-tag-pending, different-tag-pending, and full-queue cases.
 
 ### T04 — Preserve intent through desired state, rollback, migration, and authorization
 
@@ -63,7 +63,7 @@
 
 **Done when:**
 
-- Desired-state records and rollback retain ImageBuild intent, selected cluster/namespace identity, configured output publication intent, and names-only Secret references while excluding conditions, build references, counters, latest-image observations, webhook queues/deduplication history, rebuild-request annotations, and other operator status/transient trigger state.
+- Desired-state records and rollback retain ImageBuild intent, selected cluster/namespace identity, configured output publication intent, and names-only Secret references while excluding conditions, build references, counters, latest-image observations, webhook trigger state, rebuild-request annotations, and other operator status/transient trigger state.
 - Capp migration does not move or create an ImageBuild. Explicit ImageBuild migration follows its own cluster constraints, does not silently fail over, does not copy/replay pending triggers, and follows existing ownership rules for user-managed and backend-managed credentials.
 - A desired-state recording failure leaves a successful ImageBuild/Capp write intact and returns the established warning; restoration permits fresh operator observation rather than presenting stale status as current.
 - Create, get, update, list, delete, rebuild, and webhook actions enforce their documented authorization boundary against the route-selected namespace and use the configured cluster client; denied requests and operator failures expose no Secret values or sensitive diagnostics.

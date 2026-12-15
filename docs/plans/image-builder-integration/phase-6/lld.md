@@ -20,7 +20,7 @@ Provide a namespaced ImageBuild backend resource independent of any Capp. The AP
 - The authorized rebuild action requires an output tag and writes that tag to the Phase 5 rebuild-request annotation. The backend reports request-write failures; it does not claim that an accepted request has started or completed a build.
 - PUT is full replacement for durable ImageBuild intent; omitted optional fields are cleared according to the API's existing JSON semantics.
 - DELETE explicitly removes the authorized ImageBuild resource; Capp lifecycle operations do not delete it.
-- Reads expose non-sensitive configuration, `status.conditions`, `status.buildRef`, `status.lastBuildRunRef`, `status.buildRunCounter`, `status.latestImage`, and `status.onPush` when present. Build status, webhook pending/completed-event state, deduplication keys, counters, and rebuild-request annotations are operator-owned transient state and are not persisted as backend desired state.
+- Reads expose non-sensitive configuration, `status.conditions`, `status.buildRef`, `status.lastBuildRunRef`, `status.buildRunCounter`, `status.latestImage`, and `status.onPush` when present. Build status, webhook pending/last-triggered state, counters, and rebuild-request annotations are operator-owned transient state and are not persisted as backend desired state.
 - Build failure, dependency failure, trust failure, and credential failure are returned as ImageBuild observations; backend operation failures remain ordinary API errors.
 
 #### ImageBuild API resource acceptance cases
@@ -61,17 +61,25 @@ Provide a Capp-owned endpoint scoped to one ImageBuild:
 
 `POST /api/v1/clusters/{cluster}/namespaces/{namespace}/imagebuilds/{name}/git-webhook`
 
-The endpoint accepts GitLab's standard push-event payload; no Capp-specific webhook schema or body transformation is required. The URL identifies the target cluster, namespace, and ImageBuild, so the handler does not discover ImageBuilds. It authenticates the delivery, derives the output tag from the event's `ref`, validates that tag, and writes it as the value of the Phase 5 single-slot rebuild-request annotation using a resource-version-aware update. A branch push such as `refs/heads/release-2.4` produces tag `release-2.4`; a Git tag push such as `refs/tags/v2.4.0` produces tag `v2.4.0`. The handler does not send the event source revision to the operator. The operator captures the ImageBuild's configured source and build inputs and publishes that configured source under the derived tag. The existing Image Builder Operator provider webhook handler remains unchanged and independent.
+The endpoint accepts a Capp-defined JSON payload with a required `tag` field. The URL identifies the target cluster, namespace, and ImageBuild, so the handler does not discover ImageBuilds. It authenticates the delivery, validates the supplied output tag, and writes it unchanged as the value of the Phase 5 single-slot rebuild-request annotation using a resource-version-aware update. The event does not select the source revision; the operator captures the ImageBuild's configured source and build inputs and publishes that configured source under the supplied tag. The existing Image Builder Operator provider webhook handler remains unchanged and independent.
+
+Payload schema:
+
+```json
+{"tag":"release-1"}
+```
+
+`tag` is required, must be a string containing a valid container image tag, and is used unchanged. Unknown fields are ignored. The authentication token is sent separately in `X-Gitlab-Token`, never in the body.
 
 #### Git webhook ingress contract
 
-- Reject malformed push events, missing or invalid refs, refs outside `refs/heads/` and `refs/tags/`, derived tags that do not satisfy container image tag rules, and authentication failures. Remove the `refs/heads/` or `refs/tags/` prefix and use the remaining ref name unchanged as the output tag; reject the event if that name is not a valid image tag. Do not rewrite or normalize the name.
+- Reject malformed JSON, a missing `tag`, a non-string or invalid tag, and authentication failures. Validate the supplied tag against container image tag rules and use it unchanged; do not derive, rewrite, or normalize it.
 - Authenticate deliveries with a Capp-backend webhook token stored in Capp-backend's own secret configuration. This secret is independent of the ImageBuild's `onPush.webhookSecretRef`, which belongs to the existing Image Builder Operator provider webhook path and remains unchanged. GitLab is the initial provider and sends the configured token in `X-Gitlab-Token`; never include the token in the request body or responses, or log its value.
-- GitLab is the initial provider. Supporting another provider requires documenting its compatible push-event `ref` field and token-header mapping; it does not change ImageBuild configuration or the operator's provider webhook secret.
-- For a branch push, use the branch name after `refs/heads/` as the requested output tag. For a Git tag push, use the tag name after `refs/tags/`. The annotation carries only this derived tag.
+- GitLab is the initial delivery provider and sends the configured authentication token in `X-Gitlab-Token`. Supporting another provider requires documenting its token-header mapping; the JSON payload schema remains `{ "tag": "..." }` and does not change ImageBuild configuration or the operator's provider webhook secret.
+- The annotation carries only the caller-supplied tag. Git push `ref`, branch, tag name, and commit SHA do not determine the output tag.
 - Write the tag to `build.dana.io/rebuild-request` with a resource-version-aware update; do not overwrite a different pending tag. If the slot is occupied or the operator queue is full, return a retryable response. If the same tag is already in the annotation, treat it as already accepted.
 - A successful response means the tag is durably recorded in the target ImageBuild's request annotation, not that a build started or completed.
-- The operator processes the request using the ImageBuild's configured revision and inputs captured when it accepts the annotation. The GitLab event selects the output tag only; it does not change the configured source revision. Repeated pushes to the same branch or Git tag reuse the same output tag and may replace the registry image if policy allows.
+- The operator processes the request using the ImageBuild's configured revision and inputs captured when it accepts the annotation. The supplied tag selects the output tag only; it does not change the configured source revision. A sender may reuse a tag, and registry policy determines whether publishing replaces the image at that tag.
 - The tag-only annotation does not carry webhook delivery identity. Duplicate delivery while the same tag is pending is idempotent; a retry after the operator has consumed the annotation may request another build. Do not promise event deduplication beyond the pending annotation.
 - Use the backend's configured secret source to authenticate, then use its cluster client only to update the named ImageBuild's `build.dana.io/rebuild-request` annotation; do not search for other ImageBuilds or write operator status.
 - The existing provider HTTP webhook handler remains an independent trigger path and is not changed or routed through this annotation.
@@ -80,11 +88,11 @@ The endpoint accepts GitLab's standard push-event payload; no Capp-specific webh
 
 #### Git webhook ingress acceptance cases
 
-- Any authenticated, valid GitLab push delivery is handled only for the ImageBuild named in the route.
-- A push to `refs/heads/release-2.4` writes `release-2.4` to the annotation; a push to `refs/tags/v2.4.0` writes `v2.4.0`.
-- The operator uses the ImageBuild's configured Git revision; the event ref-derived output tag does not select a source commit.
+- Any authenticated delivery with a valid `tag` is handled only for the ImageBuild named in the route.
+- `{"tag":"release-1"}` writes `release-1` unchanged to the annotation; a missing, non-string, or invalid `tag` is rejected.
+- The operator uses the ImageBuild's configured Git revision; the supplied output tag does not select a source commit.
 - Events sent to another ImageBuild route are evaluated only against that resource; other ImageBuilds are neither discovered nor modified.
-- Malformed, unauthenticated, invalid-ref, or invalid-derived-tag requests do not change the request annotation.
+- Malformed, unauthenticated, missing-tag, or invalid-tag requests do not change the request annotation.
 - A repeated event while its tag remains in the annotation is already accepted; after consumption, a repeated delivery may create another request. An occupied annotation with a different tag and a full operator queue return retryable failures.
 
 ### Independent Capp image consumption
@@ -113,13 +121,13 @@ Persist recoverable ImageBuild intent using the existing desired-state, rollback
 
 - Desired state records ImageBuild configuration, selected cluster/namespace identity, output publication intent, and safe Secret references; it excludes current ImageBuild status and BuildRun observation fields.
 - Rollback restores ImageBuild intent in its selected cluster/namespace and lets the operator establish fresh observation; it does not restore stale success or failure status.
-- ImageBuild migration is explicit and independent of Capp migration. It does not silently move or fail over the resource; pending webhook events, completed-event deduplication history, and rebuild-request annotations are not copied or replayed.
+- ImageBuild migration is explicit and independent of Capp migration. It does not silently move or fail over the resource; pending webhook state and rebuild-request annotations are not copied or replayed.
 - User-managed credential Secrets are referenced but not copied; backend-managed dependencies follow their existing ownership rules. Capp migration independently preserves the Capp's registry image configuration.
 - A desired-state recording failure does not undo a successful cluster write and is reported through the existing warning contract.
 
 #### Desired-state recovery, rollback, and migration acceptance cases
 
-- Backup and rollback retain build configuration and safe references while omitting operator status, webhook queue/deduplication state, and rebuild-request annotations; restoration does not replay old triggers.
+- Backup and rollback retain build configuration and safe references while omitting operator status, webhook trigger state, and rebuild-request annotations; restoration does not replay old triggers.
 - Moving a Capp to another cluster does not create or move an ImageBuild; the Capp continues consuming its configured registry reference. Explicit ImageBuild migration reports its own source-cluster constraint.
 - Restoring after loss of the original ImageBuild permits a fresh operator observation without presenting the old attempt as current.
 - A failed desired-state recording leaves the requested ImageBuild operation intact and returns a warning.

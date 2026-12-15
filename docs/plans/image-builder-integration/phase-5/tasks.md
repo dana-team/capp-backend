@@ -44,21 +44,20 @@
 
 **Done when:**
 
-- Existing provider parsing, authentication, matching, trigger state, and build behavior remain unchanged.
+- The `OnCommit` API/configuration is renamed to `OnPush`; provider HTTP parsing, authentication, matching, trigger state, and configured source revision remain unchanged. OnPush BuildRuns publish under the full push commit SHA as the output tag.
+- `OnPush` and annotation rebuild requests are documented and enforced as mutually exclusive trigger modes for a given ImageBuild.
 - The existing operator webhook handler is not changed to write `build.dana.io/rebuild-request` and is not routed through the new annotation request queue.
-- The new Capp-backend webhook ingress and its annotation write are specified and implemented in Phase 6; Phase 5 defines only the operator behavior after the tag annotation is written.
+- The new Capp-backend webhook ingress and its annotation write are specified and implemented in Phase 6; webhook senders supply the required output tag, and Phase 5 defines only the operator behavior after the tag annotation is written.
 
-### T04 — Validate Git source access during reconciliation
+### T04 — Report source and output failures through BuildRun
 
-**Outcome:** Detect Git source access and revision problems before a requested build starts, without triggering a build on configuration changes. Registry push preflight is deferred as described in the LLD.
+**Outcome:** Avoid separate Git and registry preflight calls; let the actual build operation determine source and output access.
 
 - Depends on: T02
-- Docs: [Reconciliation preflight](lld.md#reconciliation-preflight)
+- Docs: [Build failure handling](lld.md#build-failure-handling)
 
 **Done when:**
 
-- Relevant ImageBuild or Git credential changes trigger Git source access and revision checks, without creating a BuildRun.
-- Git source readiness is reported separately; registry output readiness is `Unverified`.
-- A failed Git check prevents a requested BuildRun and provides a useful failure reason.
-- Git checks use available credentials, CA trust, and network path where possible.
-- The requested BuildRun proceeds when registry access is unverified; the actual push result determines build success.
+- Reconciliation does not contact Git solely to validate source access or revision.
+- Clone, authentication, revision, and registry push errors are reported through BuildRun status.
+- Registry output access remains unverified before a build; the actual push result determines success.

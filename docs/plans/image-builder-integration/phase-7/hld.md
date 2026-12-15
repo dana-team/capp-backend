@@ -25,7 +25,7 @@ Enable authorized users and agents to create, update, inspect, request rebuilds 
 3. The backend authorizes the caller for the selected namespace, validates the requested configuration and output ownership constraints, then persists intent and configures the ImageBuild resource.
 4. The ImageBuild Operator observes the resource and performs builds or configured triggers. The client reports accepted configuration as desired state, not as a successful build or deployment.
 5. The user or agent reads the ImageBuild through the CLI or MCP. The backend returns non-sensitive configuration and operator status; each client renders a concise human-readable summary while preserving the complete response in structured output.
-6. For an on-demand rebuild, the client submits the supported request and optional tag. The backend forwards the request; the client does not track trigger queues or claim that a build has started or completed.
+6. For an on-demand rebuild, the client submits the required output tag. The backend forwards the request; the client does not track trigger queues or claim that a build has started or completed.
 7. A Capp independently consumes the successful published registry reference through existing static-image or tracking behavior. ImageBuild status and Capp rollout status remain separately observable.
 
 ## Key decisions
