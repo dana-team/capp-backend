@@ -29,6 +29,26 @@ spec:
               {{- if .Values.backend.insecure }}
               - "--insecure"
               {{- end }}
+            {{- $publicURL := include "capp-mcp.publicURL" . }}
+            {{- if and .Values.oauth.enabled (not $publicURL) }}
+            {{- fail "oauth.enabled needs publicURL or route.enabled with route.hostname" }}
+            {{- end }}
+            {{- if $publicURL }}
+            env:
+              - name: CAPP_MCP_PUBLIC_URL
+                value: {{ $publicURL | quote }}
+              {{- if .Values.oauth.enabled }}
+              - name: CAPP_MCP_OAUTH_KEY
+                valueFrom:
+                  secretKeyRef:
+                    name: {{ include "capp-mcp.oauthSecretName" . }}
+                    key: oauth-key
+              {{- with .Values.oauth.redirectUris }}
+              - name: CAPP_MCP_OAUTH_REDIRECT_URIS
+                value: {{ join "," . | quote }}
+              {{- end }}
+              {{- end }}
+            {{- end }}
             ports:
               - name: http1
                 containerPort: {{ .Values.server.port }}
