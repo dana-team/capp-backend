@@ -14,7 +14,7 @@ The backend configures the ImageBuild custom resource, exposes operator status, 
 
 | Component | Responsibility | Boundary |
 |-----------|----------------|----------|
-| ImageBuild API and backend service | Manages the named ImageBuild and receives authenticated, Capp-schema Git webhook requests routed to it directly. | Does not execute builds or discover resources to match webhook events. |
+| ImageBuild API and backend service | Manages the named ImageBuild and receives authenticated GitLab push-event webhooks routed to it directly. | Does not execute builds or discover resources to match webhook events. |
 | ImageBuild resource and Operator | Store build intent, process explicit build requests, execute builds, and report observations. | Configuration changes alone do not trigger builds. |
 | Capp API and desired-state tracker | Configures each Capp to consume a published image through the existing image deployment path. | Has no ImageBuild association or lifecycle ownership and does not mix build status into Capp rollout status. |
 | MongoDB desired state | Persists ImageBuild intent needed to recover or inspect it. | Stores desired intent and safe references, not cluster-specific status as durable desired state. |
@@ -25,7 +25,7 @@ The backend configures the ImageBuild custom resource, exposes operator status, 
 
 1. An authorized user creates or updates a namespaced ImageBuild blueprint through the resource API. The route selects the cluster and namespace; the payload has no Capp reference. Configuration changes do not start builds.
 2. The backend validates and persists the intent, then configures the ImageBuild without copying Secret contents.
-3. A Git provider sends a webhook to the Capp backend URL, which identifies the target ImageBuild. The backend authenticates with the provider-neutral shared-token contract, validates the Capp-defined event, derives the output tag from the commit SHA, and appends a request to that ImageBuild's bounded request annotation without discovery. The operator controller processes the request; Phase 5 defines that processing while leaving the provider HTTP handler unchanged.
+3. GitLab sends a standard push-event webhook to a Capp-backend URL that identifies the target ImageBuild. The backend authenticates the event, derives and validates an output tag from its branch or Git tag ref, and writes that tag to the ImageBuild's single rebuild-request annotation. The operator uses the ImageBuild's configured source and build settings captured when it accepts the annotation; the webhook event does not select the source revision. The existing Image Builder Operator provider webhook remains a separate, unchanged trigger path.
 4. An authorized user may also submit an on-demand request. Either explicit request is processed by the Image Builder Operator, which builds and publishes the output.
 5. The backend exposes operator conditions, build references, latest successful output, and trigger status without persisting operator-owned trigger state as desired state.
 6. Capps independently consume the published registry reference through existing static-image or tracking behavior. Build failure preserves the last successful ImageBuild observation; tag replacement follows registry policy.
@@ -53,7 +53,7 @@ The backend prevents multiple active ImageBuild resources in the same cluster fr
 
 ### Route webhooks directly to an ImageBuild
 
-The webhook URL identifies the target cluster, namespace, and ImageBuild name. The Capp backend validates the request against the target resource and records its build request directly; it does not list or discover ImageBuilds by repository or branch. The endpoint uses a Capp-defined event schema and provider-neutral shared-token contract, independent of the Image Builder Operator's webhook implementation. GitLab is the initial provider; its token-header mapping is specified in the Phase 6 LLD.
+The webhook URL identifies the target cluster, namespace, and ImageBuild name. Capp-backend accepts GitLab's standard push-event payload, authenticates it using its own webhook secret, and derives the output tag from a branch ref (`refs/heads/<branch>`) or Git tag ref (`refs/tags/<tag>`). It validates the derived tag and writes it to the target resource's rebuild-request annotation. It performs no ImageBuild discovery and does not use the event ref to select the source revision. The backend webhook secret is independent of `ImageBuild.spec.onPush.webhookSecretRef`, which configures the existing Image Builder Operator provider webhook and remains unchanged. Repeated pushes to a branch or Git tag reuse the corresponding output tag.
 
 ### Store build intent as recoverable desired state
 

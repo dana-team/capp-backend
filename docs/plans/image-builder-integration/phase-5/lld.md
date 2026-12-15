@@ -2,7 +2,7 @@
 
 ## Goal and scope
 
-Define explicit build requests and output tag selection for ImageBuild. Git webhook ingress and its payload schema belong to [Phase 6](../phase-6/lld.md).
+Define the tag-valued rebuild request annotation and output selection for ImageBuild. Capp-owned Git webhook ingress is a separate Phase 6 responsibility. The existing Image Builder Operator provider webhook remains an independent, unchanged trigger path.
 
 **Delivery phase:** [Image builder integration delivery plan](../plan.md) — 5: Image Builder Operator rebuild tags
 
@@ -10,46 +10,45 @@ Define explicit build requests and output tag selection for ImageBuild. Git webh
 
 ## Build request contract
 
-- Changes to ImageBuild spec or metadata do not trigger a build, except for a recognized explicit request annotation.
-- Explicit build requests use the ImageBuild request annotation. On-demand requests select the configured Git revision and provide an output tag; webhook requests include the event ref, commit SHA, and output tag derived from that SHA.
-- The request annotation supports a bounded list of distinct pending requests so updates cannot overwrite unprocessed requests. The operator durably accepts and processes each request once, retaining accepted inputs and effective tag if a build is active.
-- A request is processed at most once. Requests arriving during an active build remain pending and retain their accepted source revision, inputs, and effective tag.
-- A request must be durably recorded before its annotation is cleared or its webhook delivery is acknowledged as accepted.
+- Changes to ImageBuild spec or metadata do not trigger a build, except setting the recognized rebuild request annotation.
+- The new request annotation is `build.dana.io/rebuild-request`; its value is one output tag, not JSON. The tag is required and validated by the operator before a BuildRun is created.
+- A request uses the ImageBuild's configured Git revision and current build inputs when the operator accepts it. After acceptance, the operator snapshots those inputs and the requested tag into operator-owned queue state.
+- The annotation is a single request slot. Writers must not replace a non-empty annotation. They use resource-version-aware updates and return a retryable conflict/full-request response until the operator accepts and clears the current value.
+- The operator records a request durably in `status.pendingRebuildRequests` before clearing its annotation. The status queue may retain internal request IDs, acceptance time, and captured source/build/output inputs; callers do not supply those fields.
+- The operator processes an accepted request at most once. Requests accepted during an active build remain queued with their accepted inputs and tag. Bound the combined active and pending operator-owned requests to 100 per ImageBuild. If the queue is full, leave the annotation available for retry and report the queue-full condition.
+- The existing operator provider webhook path and its configuration remain unchanged and separate. It is not routed through, or represented by, the new tag annotation.
+
+Example ImageBuild annotation:
+
+```yaml
+metadata:
+  annotations:
+    build.dana.io/rebuild-request: release-1
+```
+
+This requests a build from the ImageBuild's configured Git revision and publishes it as `<spec.output.image>:release-1`.
 
 ### ImageBuild API contract
 
-- `spec.onPush.webhookSecretRef` references the namespaced Secret key used to authenticate provider deliveries received by the operator webhook handler. Capp-backend may also append validated webhook events using the same request contract.
-- Capp-backend appends explicit requests as JSON entries in the `capp.dana.io/imagebuild-requests` metadata annotation. Each entry contains `id`, `kind`, `sourceRevision`, `outputTag`, and `receivedAt` (RFC 3339); webhook entries also contain `ref` and `commitSHA`. `kind` is `OnDemand` or `OnPush`.
-- Use resource-version conflict retries when appending or removing entries. The operator removes an entry only after recording it in operator-owned queue state. The endpoint may acknowledge once the annotation append succeeds durably.
-- Limit the combined annotation and operator-owned pending queues to 100 uncompleted requests per ImageBuild; return a retryable failure when full. Deduplicate webhook requests by `(ref, commitSHA)` while pending, processing, or among the 100 most recently completed events.
-
-Example webhook request entry:
-
-```json
-{
-  "id": "<unique-request-id>",
-  "kind": "OnPush",
-  "sourceRevision": "<commit-sha>",
-  "outputTag": "<commit-sha>",
-  "receivedAt": "<RFC-3339 timestamp>",
-  "ref": "refs/heads/main",
-  "commitSHA": "<commit-sha>"
-}
-```
-- `status.pendingRebuildRequests` is the operator-owned queue for all accepted on-demand and webhook builds. Retain completed request IDs and webhook event identities for deduplication.
-- Request annotations and operator queue status are transient trigger state; they are excluded from durable backend desired state, backup, rollback, and migration.
+- `spec.output.image` identifies a writable output repository without a tag or digest. Remove `spec.output.mode` and its output-mode enums.
+- `metadata.annotations["build.dana.io/rebuild-request"]` contains a single valid image tag. The operator removes this annotation only after accepting the tag into its internal queue. The annotation and queue status are transient trigger state, excluded from durable backend desired state, backup, rollback, and migration.
+- Phase 6 on-demand rebuild actions and webhook ingress write this same annotation. On-demand callers provide the tag. Capp-backend derives a webhook request's tag from the GitLab push-event branch or Git tag ref; it does not place event fields or a source revision in the annotation.
+- A Phase 6 webhook-triggered request uses the ImageBuild's configured source revision and build inputs captured when the operator accepts the annotation. The ref-derived tag selects the output tag only and does not select the source revision.
+- The annotation has one slot so a writer cannot append over an unaccepted request. A backend writer checks the slot and outstanding capacity before writing, uses a resource-version conflict retry, and acknowledges only after the annotation update succeeds. If occupied or full, it returns a retryable failure. If the existing annotation already contains the same tag, the backend may treat that write as already accepted while the value remains present.
+- The tag-only annotation does not carry webhook delivery identity. A retry after the operator has consumed the annotation can request another build; webhook idempotency beyond the pending annotation is not guaranteed by this contract.
 
 ### Request annotation processing
 
-- Capp-backend appends a validated webhook request to the named ImageBuild's request annotation using conflict-safe updates and acknowledges only after it is durably recorded.
-- The operator watches ImageBuild metadata updates, transfers each annotated request into its durable processing queue, and removes the annotation entry only after acceptance. Keep unprocessed requests intact.
-- Each webhook request retains its ref, commit SHA, effective output tag, and receive time. Build the accepted commit SHA, not merely the configured branch revision, and publish with the event's effective tag.
-- Keep the existing provider handler's parsing and authentication behavior. After authentication, it appends the event to the shared request annotation; the controller transfers it into `status.pendingRebuildRequests` and processes it through the same queue as on-demand requests.
+1. A caller or the Phase 6 backend sets `build.dana.io/rebuild-request` to a tag. The backend does not persist the annotation as desired state.
+2. On reconciliation, the operator validates the tag and checks that its accepted-plus-active queue has capacity. Invalid tags are rejected without a BuildRun; a valid request is durably added to status with an internal ID, acceptance time, and snapshots of the current source, build file, and output repository.
+3. The operator clears the annotation only if it still contains the tag it accepted. A concurrent replacement is not cleared or lost.
+4. Before starting a queued request, the operator preflights the captured Git source and revision. Failure blocks that BuildRun and is reported in the Git source readiness condition.
+5. When no build is active, the operator creates a BuildRun from the captured inputs and publishes to the captured repository with the requested tag. It then records the request outcome and proceeds to the next queued request.
 
 ## Reconciliation preflight
 
-- On relevant ImageBuild or referenced credential changes, verify access to the configured Git repository and resolution of its configured revision.
-- Recheck Git access before processing a build request. A failed Git check blocks BuildRun creation; report the failure reason in the Git source readiness condition.
+- On relevant ImageBuild or referenced credential changes, verify access to the configured Git repository and resolution of its configured revision without creating a BuildRun.
+- Recheck Git access against the source snapshot for the queued request before processing it. A failed check blocks BuildRun creation and reports the failure reason in the Git source readiness condition.
 - Report registry output access as `Unverified`; do not run a registry push preflight or block a request based on it. The actual build push determines whether publishing succeeds.
 - Use available Git credentials, CA trust, and network path where possible. A successful preflight does not guarantee those remain available when the build runs.
 
@@ -59,24 +58,28 @@ Registry push preflight is a follow-up. A non-mutating token-scope check may not
 
 ## Output tag selection
 
-`spec.output.image` must identify a writable repository without a tag or digest. Remove `spec.output.mode`. Each explicit request must resolve to a valid output tag and produces one output reference:
+`spec.output.image` must identify a writable repository without a tag or digest. Remove `spec.output.mode`. Each accepted explicit request produces one output reference:
 
 | Request | Source revision | Effective tag |
 |---|---|---|
-| On-demand annotation request | Configured Git revision | Required requested tag |
-| Webhook request | Event revision | Full commit SHA |
+| On-demand request annotation | Configured Git revision captured at acceptance | Required annotation value |
+| Phase 6 Capp-backend webhook | Configured Git revision captured at acceptance | Branch or Git tag name derived from the webhook `ref` |
+| Existing operator provider webhook | Existing source and output behavior | Existing tag behavior |
 
-The repository and request tag must satisfy container image reference syntax before a BuildRun is created. Any valid tag may be reused; registry policy determines whether publishing replaces its current image.
+The repository and request tag must satisfy container image reference syntax before a BuildRun is created. Any valid tag may be reused; registry policy determines whether publishing replaces its current image. The webhook ref-derived tag selects the output label; it does not change the configured source revision. Repeated pushes to the same branch or Git tag reuse the same output tag.
 
 Successful builds record the published image reference and digest when available in `status.latestImage`. Failures preserve the last successful observation.
 
 ### Acceptance cases
 
 - A spec change alone creates no BuildRun.
-- `spec.output.image` contains no tag or digest, and requests without a tag create no BuildRun.
-- Annotation requests build configured source under the required requested tag.
-- Webhook requests build the supplied revision under its full commit SHA as the output tag recorded with the queued request.
+- `spec.output.image` contains no tag or digest; a request without a tag creates no BuildRun.
+- A tag-valued annotation request builds the configured source and inputs captured at acceptance under the requested tag.
 - Invalid repository references or request tags create no BuildRun.
+- The operator durably records accepted requests before clearing the annotation, and does not clear a different tag written concurrently.
+- A writer cannot overwrite a non-empty annotation; a full slot or full accepted queue results in a retryable response.
+- A distinct request accepted during a build runs afterward with its captured inputs and tag.
+- A Phase 6 webhook derives its output tag from a branch or Git tag ref, while the operator uses the ImageBuild's configured source revision.
+- The existing operator provider webhook retains its existing behavior and is not routed through the tag-valued annotation.
 - Failed Git preflight is visible and prevents a BuildRun; registry access is reported as unverified, with the actual push result authoritative.
-- Duplicate requests do not create duplicate builds; a distinct request during a build is processed afterward with its accepted inputs.
 - A registry rejection is reported as failure and preserves the last successful observation.

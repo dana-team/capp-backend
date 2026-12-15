@@ -33,7 +33,7 @@
 **Done when:**
 
 - The backend maps source, supported build modes, repository-only output, credential references, and supported webhook configuration without provisioning or expanding platform infrastructure. ImageBuild configuration changes alone do not trigger a build.
-- An authorized rebuild request writes the supported request annotation with a Phase 5-valid request tag. Request annotations are removed only by operator lifecycle and are not persisted as durable backend intent.
+- An authorized rebuild request requires a valid output tag and writes that tag to the single Phase 5 rebuild-request annotation. It does not send a JSON request object; request annotations are removed only by operator lifecycle and are not persisted as durable backend intent.
 - Capps consume published output through existing static-image or registry-tracking configuration, including from another supported cluster; Capp lifecycle does not create, move, publish, or delete an ImageBuild, and registry and rollout observations remain Capp-owned. Within one ImageBuild, same-tag triggers follow Phase 5 registry replacement behavior.
 - Updating ImageBuild intent preserves one active builder per configured output repository and leaves unrelated ImageBuild ownership unchanged.
 - Focused integration tests cover request validation, Capp independence, duplicate configured-output handling, and operator observation/error mapping.
@@ -42,20 +42,18 @@
 
 **Problem:** Git providers need a Capp-owned endpoint that addresses one ImageBuild directly without changing the Image Builder Operator webhook implementation or discovering matching resources.
 
-**Outcome:** Add an authenticated endpoint with a Capp-defined Git push schema and route each accepted event to the ImageBuild named in the URL.
+**Outcome:** Add an authenticated endpoint for GitLab standard push events and route each accepted event to the ImageBuild named in the URL.
 
 **Done when:**
 
-- The endpoint identifies the cluster, namespace, and ImageBuild in its path and accepts provider push deliveries mapped to the Capp-defined repository, ref, and commit SHA schema.
-- Use a provider-neutral shared-token contract with the Secret referenced by the named ImageBuild's `onPush.webhookSecretRef`; GitLab is the initial provider and sends the token in `X-Gitlab-Token`. Validate the event repository and ref against the named ImageBuild.
-- Accept fully qualified branch refs (`refs/heads/...`) and tag refs (`refs/tags/...`) that pass Git ref-format validation; reject other namespaces and malformed refs.
-- Require a full hexadecimal commit ID of 40 characters (SHA-1) or 64 characters (SHA-256); reject the all-zero ref-deletion ID.
-- Derive the output tag from the full commit SHA; the webhook sender does not supply a separate tag.
-- Deduplicate by `(ref, commitSHA)`, cap pending events at 100 per ImageBuild, and append accepted events to its request annotation through retry-safe metadata updates.
-- Use Phase 5 request-annotation processing so the operator queues each event, builds its commit SHA, and publishes its derived tag. The provider HTTP handler remains unchanged.
-- Use the backend's configured cluster client only to read the target secret and update the named ImageBuild's request annotation; do not discover other resources.
-- Acknowledge only after the annotation update is durable; malformed or unauthorized requests fail, and a full queue returns a retryable error.
-- Focused endpoint coverage includes valid, malformed, unauthorized, unmatched/mismatched, duplicate, and full-queue cases.
+- The endpoint identifies the cluster, namespace, and ImageBuild in its path and accepts GitLab's standard push-event payload without requiring a Capp-specific schema or body transformation.
+- Authenticate using a Capp-backend webhook token stored in Capp-backend's own secret configuration, separate from `ImageBuild.spec.onPush.webhookSecretRef`. GitLab is the initial provider and sends the token in `X-Gitlab-Token`.
+- Accept branch pushes (`refs/heads/...`) and Git tag pushes (`refs/tags/...`). Derive the output tag from the ref name after the prefix and reject names that are invalid container image tags; do not derive the tag from a commit SHA.
+- Write only the derived tag to the named ImageBuild's single rebuild-request annotation using a resource-version-aware update. Never overwrite a different pending tag; return a retryable response if the annotation slot or operator queue is full.
+- The operator accepts the tag and builds its configured Git revision and captured inputs. The event ref selects the output tag, not the source revision; repeated pushes to the same ref reuse the same output tag.
+- Acknowledge only after the annotation update is durable. A repeat delivery with the same tag while it remains pending is already accepted; after consumption, a repeated delivery may request another build.
+- Use Capp-backend's configured secret source for webhook authentication and its cluster client only to update the named ImageBuild's rebuild-request annotation; do not discover other resources or modify the existing operator provider webhook.
+- Focused endpoint coverage includes branch and tag push mapping, malformed/unsupported refs, invalid derived tags, unauthorized requests, named-resource-not-found, same-tag-pending, different-tag-pending, and full-queue cases.
 
 ### T04 — Preserve intent through desired state, rollback, migration, and authorization
 

@@ -30,7 +30,7 @@ Enable RCS platform users to deploy Capp images built from source or tracked fro
 
 - FR11: Changes to ImageBuild configuration must not trigger a build; builds must start only from an explicit request.
 
-- FR12: `capp-backend` must accept Git webhook requests using a Capp-defined schema and route each request directly to its named ImageBuild without resource discovery.
+- FR12: `capp-backend` must accept supported Git provider push-event webhooks and route each request directly to the ImageBuild named by its URL without resource discovery.
 
 ## Non-functional requirements
 

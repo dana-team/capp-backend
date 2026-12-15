@@ -20,7 +20,7 @@
 
 ### T02 — Build only on explicit requests
 
-**Outcome:** Disable build-on-spec-change behavior and process explicit requests from the bounded ImageBuild request annotation without losing pending requests.
+**Outcome:** Disable build-on-spec-change behavior and process tag-valued explicit rebuild requests through operator-owned queue state.
 
 - Depends on: T01
 - Docs: [Build request contract](lld.md#build-request-contract)
@@ -28,25 +28,25 @@
 **Done when:**
 
 - ImageBuild spec changes alone do not create a BuildRun.
-- On-demand annotation requests use the configured source and inputs and require a requested tag.
-- The operator durably accepts each annotated request into its processing queue before removing it from the request annotation; duplicates do not create duplicate builds.
-- Requests received during a build remain pending with their accepted inputs and tag.
+- `build.dana.io/rebuild-request` contains one output tag, not a JSON request object; the operator does not require request IDs, timestamps, source snapshots, or webhook fields in the annotation.
+- On-demand annotation requests use the configured source and inputs captured at operator acceptance and require a valid requested tag.
+- The annotation is one slot: writers cannot overwrite a non-empty request and receive a retryable conflict/full-request result.
+- The operator durably accepts each annotated tag into its internal processing queue before clearing the annotation, and does not clear a different tag written concurrently.
+- Requests accepted during a build remain pending with their captured inputs and tag; internal queue metadata and status are operator-owned.
 - Successful builds record the published reference and digest when available; failures preserve the last successful observation.
 
-### T03 — Preserve webhook-triggered builds
+### T03 — Preserve the existing operator webhook path
 
-**Outcome:** Preserve the operator's provider HTTP handler and align it with the shared ImageBuild request annotation consumed by the controller.
+**Outcome:** Keep the existing provider HTTP handler and its trigger contract independent from the new tag-valued rebuild annotation.
 
 - Depends on: T01
 - Docs: [Build request contract](lld.md#build-request-contract)
 
 **Done when:**
 
-- A webhook request builds its supplied source revision using the output tag derived by the Capp backend from the full commit SHA and stored with the request.
-- Capp-backend appends each event through conflict-safe annotation updates and acknowledges it only after durable recording; pending events are not overwritten.
-- The operator transfers annotation requests into its durable queue, deduplicates them, builds each event's commit SHA, and uses its derived output tag.
-- The operator handler keeps provider parsing and authentication, then appends authenticated events to the shared request annotation; the controller transfers them into its durable queue.
-- Queue capacity and deduplication follow the Phase 6 webhook ingress contract.
+- Existing provider parsing, authentication, matching, trigger state, and build behavior remain unchanged.
+- The existing operator webhook handler is not changed to write `build.dana.io/rebuild-request` and is not routed through the new annotation request queue.
+- The new Capp-backend webhook ingress and its annotation write are specified and implemented in Phase 6; Phase 5 defines only the operator behavior after the tag annotation is written.
 
 ### T04 — Validate Git source access during reconciliation
 
