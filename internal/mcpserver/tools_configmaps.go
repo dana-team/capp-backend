@@ -56,6 +56,7 @@ type configMapDeleteOutput struct {
 func (ConfigMapToolSet) Register(s *mcp.Server, be *Backend) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "configmap_list",
+		Annotations: readOnly("List ConfigMaps"),
 		Description: "List capp-managed ConfigMaps on a cluster, optionally restricted to one namespace.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in configMapListInput) (*mcp.CallToolResult, configmaps.ConfigMapListResponse, error) {
 		c, err := be.Client(ctx)
@@ -75,6 +76,7 @@ func (ConfigMapToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "configmap_get",
+		Annotations: readOnly("Get ConfigMap"),
 		Description: "Get one capp-managed ConfigMap by name.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in configMapGetInput) (*mcp.CallToolResult, configmaps.ConfigMapResponse, error) {
 		c, err := be.Client(ctx)
@@ -91,6 +93,7 @@ func (ConfigMapToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "configmap_create",
+		Annotations: additive("Create ConfigMap", false),
 		Description: "Create a ConfigMap in a namespace. It is automatically labeled dana.io/capp-managed=true so it shows up in configmap_list/configmap_get.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in configMapCreateInput) (*mcp.CallToolResult, configmaps.ConfigMapResponse, error) {
 		c, err := be.Client(ctx)
@@ -107,6 +110,7 @@ func (ConfigMapToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "configmap_update",
+		Annotations: destructive("Replace ConfigMap", true),
 		Description: "Replace a ConfigMap's data. This is a full replace of the data map, not a merge — keys you omit are removed. Each data change restarts every Capp that references the ConfigMap and has reloadOnBoundResourceChange enabled (a new revision is rolled out); call configmap_bound first to see which. If the call fails while restarting Capps, repeat it with the same data to restart the remaining ones.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in configMapUpdateInput) (*mcp.CallToolResult, configmaps.ConfigMapResponse, error) {
 		c, err := be.Client(ctx)
@@ -123,6 +127,7 @@ func (ConfigMapToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "configmap_delete",
+		Annotations: destructive("Delete ConfigMap", true),
 		Description: "Delete a ConfigMap. This is irreversible. The backend refuses (409) while any Capp still references it; call configmap_bound to see which.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in configMapDeleteInput) (*mcp.CallToolResult, configMapDeleteOutput, error) {
 		c, err := be.Client(ctx)
@@ -138,6 +143,7 @@ func (ConfigMapToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "configmap_bound",
+		Annotations: readOnly("List Capps bound to ConfigMap"),
 		Description: "List the Capps that reference a ConfigMap (env, envFrom, volumes). boundCapps blocks deleting it; toReload is the subset restarted when its data changes (Capps with reloadOnBoundResourceChange enabled).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in configMapGetInput) (*mcp.CallToolResult, boundcapps.Response, error) {
 		c, err := be.Client(ctx)

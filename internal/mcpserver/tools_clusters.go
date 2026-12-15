@@ -26,6 +26,7 @@ type clusterGetInput struct {
 func (ClusterToolSet) Register(s *mcp.Server, be *Backend) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "cluster_list",
+		Annotations: readOnly("List clusters"),
 		Description: "List every cluster capp-backend is configured to manage, with health and OpenShift-vs-vanilla-Kubernetes metadata. Call this first to discover valid values for the cluster argument every other tool requires.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, clusterListOutput, error) {
 		c, err := be.Client(ctx)
@@ -41,6 +42,7 @@ func (ClusterToolSet) Register(s *mcp.Server, be *Backend) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "cluster_get",
+		Annotations: readOnly("Get cluster"),
 		Description: "Get health and metadata for a single cluster by name.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in clusterGetInput) (*mcp.CallToolResult, clusters.ClusterMeta, error) {
 		c, err := be.Client(ctx)
