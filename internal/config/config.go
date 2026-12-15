@@ -251,6 +251,17 @@ type AuthorizationConfig struct {
 	Mode string `mapstructure:"mode"`
 	// RestrictedBindingNamePrefixes must be explicit in backend-policy mode; [] permits all prefixes.
 	RestrictedBindingNamePrefixes []string `mapstructure:"restrictedBindingNamePrefixes"`
+	// Robots configures long-lived, namespace-scoped CI tokens (backend-policy only).
+	Robots RobotsConfig `mapstructure:"robots"`
+}
+
+// RobotsConfig configures robot tokens: named non-human principals with one role
+// in one namespace. Off by default; requires backend-policy authorization.
+type RobotsConfig struct {
+	Enabled         bool `mapstructure:"enabled"`
+	DefaultTTLDays  int  `mapstructure:"defaultTTLDays"`
+	MaxTTLDays      int  `mapstructure:"maxTTLDays"`
+	MaxPerNamespace int  `mapstructure:"maxPerNamespace"`
 }
 
 // ClusterAuthorizationConfig defines policy storage and administration settings.
@@ -829,6 +840,10 @@ func setDefaults(v *viper.Viper) {
 
 	// Authorization
 	v.SetDefault("authorization.mode", AuthorizationModeKubernetes)
+	v.SetDefault("authorization.robots.enabled", false)
+	v.SetDefault("authorization.robots.defaultTTLDays", 90)
+	v.SetDefault("authorization.robots.maxTTLDays", 365)
+	v.SetDefault("authorization.robots.maxPerNamespace", 20)
 
 	// Auth
 	v.SetDefault("auth.mode", AuthModePassthrough)

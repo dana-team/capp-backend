@@ -19,6 +19,13 @@ data:
     authorization:
       mode: {{ .Values.config.authorization.mode | quote }}
       restrictedBindingNamePrefixes: {{ toJson .Values.config.authorization.restrictedBindingNamePrefixes }}
+      {{- with .Values.config.authorization.robots }}
+      robots:
+        enabled: {{ .enabled }}
+        defaultTTLDays: {{ .defaultTTLDays }}
+        maxTTLDays: {{ .maxTTLDays }}
+        maxPerNamespace: {{ .maxPerNamespace }}
+      {{- end }}
 
     auth:
       mode: {{ .Values.config.auth.mode | quote }}
