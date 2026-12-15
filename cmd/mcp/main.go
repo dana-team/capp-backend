@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -11,27 +12,35 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/dana-team/capp-backend/internal/mcpserver"
+	"github.com/dana-team/capp-backend/internal/mcpserver/oauth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func main() {
 	var (
-		port       int
-		backendURL string
-		insecure   bool
+		port         int
+		backendURL   string
+		insecure     bool
+		publicURL    string
+		oauthKey     string
+		redirectURIs string
 	)
 	flag.IntVar(&port, "port", envOrInt("CAPP_MCP_PORT", 8081), "port to listen on (env: CAPP_MCP_PORT)")
 	flag.StringVar(&backendURL, "backend-url", envOr("CAPP_BACKEND_URL", "http://localhost:8080"), "capp-backend base URL (env: CAPP_BACKEND_URL)")
 	flag.BoolVar(&insecure, "insecure", envOr("CAPP_MCP_INSECURE", "") == "true", "skip TLS certificate verification when calling capp-backend (env: CAPP_MCP_INSECURE=true)")
+	flag.StringVar(&publicURL, "public-url", envOr("CAPP_MCP_PUBLIC_URL", ""), "external https base URL of this server; with --oauth-key, enables the OAuth login (env: CAPP_MCP_PUBLIC_URL)")
+	flag.StringVar(&oauthKey, "oauth-key", envOr("CAPP_MCP_OAUTH_KEY", ""), "base64 32-byte key sealing OAuth state, the same on every replica; enables the OAuth login (env: CAPP_MCP_OAUTH_KEY)")
+	flag.StringVar(&redirectURIs, "oauth-redirect-uris", envOr("CAPP_MCP_OAUTH_REDIRECT_URIS", strings.Join(oauth.DefaultRedirectURIs, ",")), "comma-separated https redirect URIs OAuth clients may register; loopback http is always allowed (env: CAPP_MCP_OAUTH_REDIRECT_URIS)")
 	flag.Parse()
 
-	addr := fmt.Sprintf(":%d", port)
-
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	addr := fmt.Sprintf(":%d", port)
 
 	mcpServer := mcpserver.NewServer(mcpserver.Config{
 		Backend: mcpserver.Backend{BaseURL: backendURL, Insecure: insecure},
@@ -52,7 +61,31 @@ func main() {
 	})
 
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpserver.AuthMiddleware(streamable))
+	mcpHandler := mcpserver.AuthMiddleware(streamable)
+	if oauthKey != "" {
+		key, err := base64.StdEncoding.DecodeString(oauthKey)
+		if err != nil {
+			logger.Error("--oauth-key is not valid base64")
+			os.Exit(1)
+		}
+		authServer, err := oauth.New(oauth.Config{
+			PublicURL:    publicURL,
+			Key:          key,
+			RedirectURIs: splitList(redirectURIs),
+			BackendURL:   backendURL,
+			Insecure:     insecure,
+			Logger:       logger,
+		})
+		if err != nil {
+			logger.Error("invalid OAuth configuration", "error", err)
+			os.Exit(1)
+		}
+		authServer.Register(mux)
+		// Without a valid token /mcp answers 401 with the challenge that
+		// starts the login; with one it behaves as before.
+		mcpHandler = authServer.RequireToken(mcpHandler)
+	}
+	mux.Handle("/mcp", mcpHandler)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -64,7 +97,8 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("capp-mcp starting", "port", port, "backendURL", backendURL)
+		logger.Info("capp-mcp starting", "port", port, "backendURL", backendURL,
+			"publicURL", publicURL, "oauth", oauthKey != "")
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Error("server failed", "error", err)
 			os.Exit(1)
@@ -100,4 +134,14 @@ func envOrInt(key string, def int) int {
 		return def
 	}
 	return n
+}
+
+func splitList(s string) []string {
+	var out []string
+	for part := range strings.SplitSeq(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
