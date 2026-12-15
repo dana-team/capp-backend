@@ -328,7 +328,9 @@ components:
           type: string
           description: |
             Optional redirect URI used to complete the OAuth flow. Must be a localhost
-            URI if provided. If omitted, the server's configured auth.openshift.redirectUri is used.
+            URI or an exact entry of auth.openshift.additionalRedirectUris (such as
+            capp-mcp's /oauth/callback) if provided. If omitted, the server's
+            configured auth.openshift.redirectUri is used.
           example: "http://localhost:8000/callback"
 
     # ── Clusters ──────────────────────────────────────────────────────────────────
@@ -2686,8 +2688,9 @@ paths:
           schema:
             type: string
           description: |
-            Optional redirect URI for the OAuth callback. Must be a localhost URI if
-            provided. This should match the redirectUri sent in the callback request.
+            Optional redirect URI for the OAuth callback. Must be a localhost URI or an
+            exact entry of auth.openshift.additionalRedirectUris if provided. This
+            should match the redirectUri sent in the callback request.
           example: "http://localhost:8000/callback"
       responses:
         "200":
