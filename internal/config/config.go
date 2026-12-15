@@ -69,6 +69,12 @@ type OpenShiftConfig struct {
 	// after successful authentication.
 	RedirectURI string `mapstructure:"redirectUri"`
 
+	// AdditionalRedirectURIs are further callback URLs, besides RedirectURI and
+	// the CLI's localhost callback, that a caller of the authorize and callback
+	// routes may name, such as capp-mcp's /oauth/callback. Each is matched
+	// exactly and must also be registered on the OAuth client.
+	AdditionalRedirectURIs []string `mapstructure:"additionalRedirectUris"`
+
 	// Scopes is the list of OAuth scopes to request.
 	// Default: ["user:info", "user:check-access"].
 	Scopes []string `mapstructure:"scopes"`
