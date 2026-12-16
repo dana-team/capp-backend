@@ -183,3 +183,10 @@ reaches only its robot's namespace with its role; delete or rotate the robot to 
   and expiry. Tokens and hashes are never logged.
 - `capp_backend_robot_auth_total{result="ok|invalid|expired|unavailable"}` counts
   verifications.
+
+## capp-mcp
+
+capp-mcp has read-only `robot_list` and `robot_get` tools, so an agent can see which robots a
+namespace has and whether they are expired or orphaned. It has no tool that creates, rotates or
+deletes a robot, because create and rotate return a token that would land in the model's
+context.

@@ -565,6 +565,7 @@ The server exposes `POST /mcp` (Streamable HTTP transport) and `GET /healthz` (l
 | `secrets` | `secret_list`, `secret_get`, `secret_bound` | **Read-only.** Returns metadata only (name, type, labels, data key names) — secret values are never exposed. `secret_bound` lists the Capps that reference a Secret and which of them restart on update |
 | `drift` | `drift_revert`, `drift_accept`, `drift_adopt` | Resolve drift of a Capp, ConfigMap, Secret or namespace (`kind`) with the `generation` and `liveVersion` a get or list returned; `drift_adopt` records a namespace's objects that have no desired state. The update tools take `onDrift` (plus optional `liveVersion`/`generation`) for a drifted object. Values are never returned |
 | `sizes` | `capp_sizes` | The `small`/`medium`/`large` presets with the CPU and memory requests and limits each maps to |
+| `robots` | `robot_list`, `robot_get` | **Read-only.** A namespace's robots (backend-policy mode with `authorization.robots.enabled`): role, creator, expiry, and whether each is expired or orphaned. Tokens are never returned, and there is no create or rotate tool, so a token never reaches the model; manage robots with `cappctl` or the UI |
 
 ### Skills
 
@@ -616,7 +617,7 @@ internal/
 ├── cluster/        # ClusterManager — multi-cluster routing and health checks
 ├── config/         # Config structs, Viper loading, and validation
 ├── desiredstate/   # Desired state records: projection, comparison, Secret encryption, MongoDB store
-├── mcpserver/      # capp-mcp: MCP tool sets (clusters, namespaces, capps, configmaps, secrets, sizes), RCS skills, auth middleware
+├── mcpserver/      # capp-mcp: MCP tool sets (clusters, namespaces, capps, configmaps, secrets, sizes, robots), RCS skills, auth middleware
 ├── middleware/      # Gin middleware: auth, cluster resolution, CORS, logging, metrics, rate limiting
 ├── resources/      # Resource handler registry
 │   ├── cluster/

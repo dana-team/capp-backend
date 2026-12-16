@@ -9,7 +9,7 @@ type Config struct {
 	Backend Backend
 
 	// Enabled selectively disables tool sets by name (clusters, namespaces,
-	// capps, capprevisions, configmaps, secrets, drift, sizes, skills). A name
+	// capps, capprevisions, configmaps, secrets, drift, sizes, robots, skills). A name
 	// absent from the map is enabled by default.
 	Enabled map[string]bool
 }
@@ -36,7 +36,7 @@ func NewServer(cfg Config) *mcp.Server {
 		Version: "0.1.0",
 	}, &mcp.ServerOptions{
 		Capabilities: caps,
-		Instructions: "Tools for inspecting and managing Capp resources, namespaces, and ConfigMaps across the clusters known to capp-backend. Every tool call runs with the caller's own bearer token against capp-backend's REST API, so results are scoped by the same RBAC the API already enforces. Secret tools are read-only and only ever return metadata (name, type, labels, data key names) — secret values are never exposed here. Tools marked destructive delete, replace, move traffic or discard state: describe the change to the user and get an explicit yes before calling one.",
+		Instructions: "Tools for inspecting and managing Capp resources, namespaces, and ConfigMaps across the clusters known to capp-backend. Every tool call runs with the caller's own bearer token against capp-backend's REST API, so results are scoped by the same RBAC the API already enforces. Secret tools are read-only and only ever return metadata (name, type, labels, data key names) — secret values are never exposed here. Robot tools are read-only too and never return a robot token. Tools marked destructive delete, replace, move traffic or discard state: describe the change to the user and get an explicit yes before calling one.",
 	})
 
 	registry := NewRegistry(cfg.Enabled)
@@ -48,6 +48,7 @@ func NewServer(cfg Config) *mcp.Server {
 	registry.Register(SecretToolSet{})
 	registry.Register(DriftToolSet{})
 	registry.Register(SizeToolSet{})
+	registry.Register(RobotToolSet{})
 	registry.Register(SkillSet{fs: skillFS})
 	registry.Mount(s, &cfg.Backend)
 
