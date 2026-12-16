@@ -28,6 +28,14 @@ type ResourceCommand interface {
 	RegisterDriftCommand(revert, accept *cobra.Command)
 }
 
+// Rotator is implemented by a ResourceCommand that has a rotate sub-command
+// (a resource with a credential that can be replaced, such as robots). It is
+// optional so that resources without one need no no-op method.
+type Rotator interface {
+	// RegisterRotateCommand attaches the rotate sub-command to parent.
+	RegisterRotateCommand(parent *cobra.Command)
+}
+
 // Registry holds all registered ResourceCommands.
 type Registry struct {
 	handlers []ResourceCommand
@@ -58,5 +66,14 @@ func (r *Registry) MountAll(get, create, update, delete, migrate, rollback, roll
 func (r *Registry) MountDrift(revert, accept *cobra.Command) {
 	for _, h := range r.handlers {
 		h.RegisterDriftCommand(revert, accept)
+	}
+}
+
+// MountRotate attaches the rotate command of each handler that implements Rotator.
+func (r *Registry) MountRotate(rotate *cobra.Command) {
+	for _, h := range r.handlers {
+		if rot, ok := h.(Rotator); ok {
+			rot.RegisterRotateCommand(rotate)
+		}
 	}
 }
