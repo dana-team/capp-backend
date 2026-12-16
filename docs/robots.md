@@ -66,6 +66,16 @@ migration to another namespace. It is never an operator.
 
 ## Creating a robot
 
+With cappctl, logged in as an editor of the namespace:
+
+```sh
+cappctl create robots deployer --role editor --ttl-days 90 \
+  --description "github actions deploy" --cluster prod --namespace team-a
+```
+
+It prints the token, and only the token, to stdout, so a script can capture it
+(`TOKEN=$(cappctl create robots ...)`); the rest goes to stderr. Through the API:
+
 ```sh
 curl -sS -X POST "$CAPP_SERVER/api/v1/clusters/prod/namespaces/team-a/robots" \
   -H "Authorization: Bearer $MY_TOKEN" -H 'Content-Type: application/json' \
@@ -135,6 +145,12 @@ deploy:
 ## Rotating
 
 ```sh
+cappctl rotate robots deployer --cluster prod --namespace team-a   # asks first; -y skips
+```
+
+or through the API:
+
+```sh
 curl -sS -X POST "$CAPP_SERVER/api/v1/clusters/prod/namespaces/team-a/robots/deployer/rotate" \
   -H "Authorization: Bearer $MY_TOKEN"
 ```
@@ -149,6 +165,10 @@ lifetime; without it the robot keeps its lifetime, capped at the current `maxTTL
 Two rotates at the same time: one answers `409`; read and retry.
 
 ## Expiry, deletion and orphans
+
+`cappctl get robots` lists the namespace's robots with their role, expiry and status
+(`active`, `expired` or `orphaned`); it never shows a token. `cappctl delete robots <name>`
+revokes one.
 
 - Expired robots are not deleted. They stay listed with `"expired": true` until someone
   rotates or deletes them, so a failing pipeline has something to look at.

@@ -105,8 +105,8 @@ CAPP_SERVER=https://capp-backend.example.com CAPP_TOKEN="$ROBOT_TOKEN" \
   cappctl update capps my-app --image ghcr.io/myorg/my-app:v1.3.0
 ```
 
-Do not import a robot token with `cappctl login --token`. Creating, rotating and deleting
-robots is done in the UI or through the API; see [robots](robots.md).
+Do not import a robot token with `cappctl login --token`. To create, rotate and delete
+robots, see [Robots](#robots) below or the [robots guide](robots.md).
 
 ## Global Flags
 
@@ -641,6 +641,49 @@ cappctl rollout capps my-app --remove-strategy
 ```
 
 If a Ready candidate is rolling out, it is promoted to 100%. Otherwise traffic is pinned to the stable revision until a newer revision is Ready. `cappctl rollback` to a revision that has no strategy removes the strategy with the same effect.
+
+---
+
+## Robots
+
+Robot tokens are long-lived, namespace-scoped bearer tokens for CI in backend-policy
+deployments with `authorization.robots.enabled`; see [robots](robots.md). These commands use
+your own login: editors of the namespace may create, rotate and delete; viewers may list and
+get; cluster operators may list, get and delete. A robot token cannot manage robots.
+
+```
+cappctl get    robots [name]
+cappctl create robots <name> --role viewer|editor [--ttl-days N] [--description TEXT]
+cappctl rotate robots <name> [--ttl-days N] [-y]
+cappctl delete robots <name> [-y]
+```
+
+`create` and `rotate` print the token once. In table output stdout carries only the token
+and everything else goes to stderr, so a script can capture it; with `-o json` or `-o yaml`
+the whole response, token included, goes to stdout. The backend keeps only a hash, so store
+the token in your CI secret store straight away. `get` never shows a token.
+
+| Flag | Command | Description |
+|------|---------|-------------|
+| `--role` | create | `viewer` or `editor` (required) |
+| `--ttl-days` | create, rotate | Token lifetime in days. Create defaults to the backend's `defaultTTLDays`; rotate keeps the robot's lifetime, capped at `maxTTLDays` |
+| `--description` | create | Free text up to 256 characters |
+| `--yes`, `-y` | rotate, delete | Skip the confirmation prompt |
+
+`rotate` asks for confirmation on stderr, because the old token stops working at once and
+there is no overlap: rotate, update the CI secret, rerun the pipeline. If a create response
+was lost, a retry answers 409 `ALREADY_EXISTS`; rotate the robot to get a token. A robot
+whose namespace was deleted and created again shows as `orphaned`, grants nothing and cannot
+be rotated: delete it and create it again.
+
+```bash
+TOKEN=$(cappctl create robots deployer --role editor --ttl-days 90 --cluster prod --namespace team-a)
+cappctl get robots --cluster prod --namespace team-a
+# NAME       ROLE     STATUS   EXPIRES      AGE
+# deployer   editor   active   2027-03-16   0s
+cappctl rotate robots deployer --cluster prod --namespace team-a -y > new-token.txt
+cappctl delete robots deployer --cluster prod --namespace team-a
+```
 
 ---
 
