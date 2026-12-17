@@ -14,6 +14,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/cluster"
 	"github.com/dana-team/capp-backend/internal/config"
 	"github.com/dana-team/capp-backend/internal/middleware"
+	"github.com/dana-team/capp-backend/internal/resources/consts"
 	"github.com/dana-team/capp-backend/internal/testutil"
 	"github.com/dana-team/capp-backend/pkg/k8s"
 	cappv1alpha1 "github.com/dana-team/container-app-operator/api/v1alpha1"
@@ -23,6 +24,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -1054,4 +1057,42 @@ func TestMigrate(t *testing.T) {
 		assert.Equal(t, "app.example.com", created.Spec.RouteSpec.Hostname)
 		assert.NotContains(t, created.Annotations, migrationBypassAnnotation)
 	})
+}
+
+func TestCappMigrationLeavesImageBuildInSourceCluster(t *testing.T) {
+	sourceCapp := makeCapp("my-app", "ns1")
+	sourceBuild := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": consts.ImageBuildAPIGroup + "/" + consts.ImageBuildAPIVersion, "kind": consts.ImageBuildResourceKind,
+		"metadata": map[string]any{"name": "build", "namespace": "ns1"},
+		"spec":     map[string]any{"output": map[string]any{"image": "registry.example.test/team/app"}},
+	}}
+	scheme := testutil.TestScheme(t)
+	groupVersion := schema.GroupVersion{Group: consts.ImageBuildAPIGroup, Version: consts.ImageBuildAPIVersion}
+	scheme.AddKnownTypeWithName(groupVersion.WithKind(consts.ImageBuildResourceKind), &unstructured.Unstructured{})
+	scheme.AddKnownTypeWithName(groupVersion.WithKind(consts.ImageBuildResourceKind+"List"), &unstructured.UnstructuredList{})
+	sourceClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(sourceCapp, sourceBuild).Build()
+	targetNamespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "target-ns"}}
+	targetClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(targetNamespace).Build()
+	targetCC := &cluster.ClusterClient{}
+	targetCC.SetHealthy(true)
+	manager := &testutil.MockClusterManager{
+		GetFn:                func(string) (*cluster.ClusterClient, error) { return targetCC, nil },
+		ClientForFn:          func(*cluster.ClusterClient, auth.ClusterCredential) (client.Client, error) { return targetClient, nil },
+		IsNamespaceAllowedFn: func(*cluster.ClusterClient, string) bool { return true },
+	}
+	w := migrateEngine(t, sourceClient, manager).PostJSON("/namespaces/ns1/capps/my-app/migrate", MigrateRequest{
+		TargetCluster: "target-cluster", TargetNamespace: "target-ns",
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST Capp migration = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
+	}
+	if err := sourceClient.Get(t.Context(), client.ObjectKeyFromObject(sourceBuild), sourceBuild); err != nil {
+		t.Errorf("Get(source ImageBuild) error = %v, want ImageBuild retained", err)
+	}
+	targetBuild := &unstructured.Unstructured{}
+	targetBuild.SetGroupVersionKind(groupVersion.WithKind(consts.ImageBuildResourceKind))
+	err := targetClient.Get(t.Context(), client.ObjectKey{Namespace: "target-ns", Name: "build"}, targetBuild)
+	if !k8serrors.IsNotFound(err) {
+		t.Errorf("Get(target ImageBuild) error = %v, want not found", err)
+	}
 }

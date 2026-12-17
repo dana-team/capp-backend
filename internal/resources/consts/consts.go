@@ -6,6 +6,14 @@ const (
 	ManagedNameSpaceLabelKey = "dana.io/capp-ns"
 	CappAPIGroup             = "rcs.dana.io"
 	CappResource             = "capps"
+	// ImageBuildAPIGroup is the operator API group.
+	ImageBuildAPIGroup = "build.dana.io"
+	// ImageBuildAPIVersion is the served ImageBuild API version.
+	ImageBuildAPIVersion = "v1alpha1"
+	// ImageBuildResourceKind is the Kubernetes kind used by the operator.
+	ImageBuildResourceKind = "ImageBuild"
+	// ImageBuildRebuildRequestAnnotation is the operator's single-slot request trigger.
+	ImageBuildRebuildRequestAnnotation = ImageBuildAPIGroup + "/rebuild-request"
 
 	// BoundResourceRolloutAnnotation set to "true" on a Capp opts it in to a
 	// restart when a Secret or ConfigMap it references is updated.
