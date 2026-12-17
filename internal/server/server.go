@@ -17,6 +17,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/middleware/policy"
 	"github.com/dana-team/capp-backend/internal/resources"
 	"github.com/dana-team/capp-backend/internal/resources/cluster/namespaces"
+	imagebuildhandler "github.com/dana-team/capp-backend/internal/resources/namespaced/imagebuilds"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/robots"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
 	"github.com/dana-team/capp-backend/internal/server/ui"
@@ -204,6 +205,15 @@ func newServer(
 	if authorization == nil {
 		resourceGroup.Use(middleware.Auth(authMgr))
 		resourceGroup.Use(middleware.Cluster(clusterMgr))
+	}
+	if cfg.Resources.Imagebuilds.Enabled {
+		webhookGroup := engine.Group("/api/v1/clusters/:cluster")
+		webhookGroup.Use(func(c *gin.Context) {
+			c.Set(string(middleware.CredentialKey), auth.ClusterCredential{})
+			c.Next()
+		})
+		webhookGroup.Use(middleware.Cluster(clusterMgr))
+		imagebuildhandler.New(cfg.Resources.Imagebuilds.WebhookToken).RegisterWebhookRoute(webhookGroup)
 	}
 	if cfg.Resources.Namespaces.Enabled {
 		if authorization != nil {

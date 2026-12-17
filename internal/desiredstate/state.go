@@ -12,6 +12,7 @@ import (
 	"github.com/dana-team/capp-backend/pkg/k8s"
 	cappv1alpha1 "github.com/dana-team/container-app-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // droppedAnnotations are written by the operator or by the backend as a side
@@ -86,7 +87,7 @@ type State struct {
 	secret map[string][]byte
 }
 
-// StateOf projects a Capp, ConfigMap, Secret or NamespaceState.
+// StateOf projects a Capp, ConfigMap, Secret, ImageBuild or NamespaceState.
 func StateOf(obj any) (State, error) {
 	var projected any
 	var secret map[string][]byte
@@ -102,6 +103,12 @@ func StateOf(obj any) (State, error) {
 	case *corev1.Secret:
 		projected = secretState{Metadata: metadataOf(o.Labels, o.Annotations), Type: o.Type, Immutable: o.Immutable}
 		secret = o.Data
+	case *unstructured.Unstructured:
+		if o.GetAPIVersion() != consts.ImageBuildAPIGroup+"/"+consts.ImageBuildAPIVersion || o.GetKind() != consts.ImageBuildResourceKind {
+			return State{}, fmt.Errorf("objects of type %T have no desired state", obj)
+		}
+		spec, _, _ := unstructured.NestedMap(o.Object, "spec")
+		projected = imageBuildState{Spec: imageBuildSpecOf(spec)}
 	case NamespaceState:
 		projected = o.normalized()
 	default:
@@ -112,6 +119,57 @@ func StateOf(obj any) (State, error) {
 		return State{}, fmt.Errorf("encoding desired state: %w", err)
 	}
 	return decodeState(string(encoded), secret)
+}
+
+type imageBuildState struct {
+	Spec map[string]any `json:"spec"`
+}
+
+func imageBuildSpecOf(spec map[string]any) map[string]any {
+	source, _, _ := unstructured.NestedMap(spec, "source")
+	git, _, _ := unstructured.NestedMap(source, "git")
+	cloneSecret, _, _ := unstructured.NestedMap(git, "cloneSecret")
+	output, _, _ := unstructured.NestedMap(spec, "output")
+	pushSecret, _, _ := unstructured.NestedMap(output, "pushSecret")
+	onPush, _, _ := unstructured.NestedMap(spec, "onPush")
+	webhookSecret, _, _ := unstructured.NestedMap(onPush, "webhookSecretRef")
+	sourceState := pickFields(source, "type", "contextDir")
+	gitState := pickFields(git, "url", "revision")
+	sourceState["git"] = gitState
+	outputState := pickFields(output, "image")
+	projected := map[string]any{
+		"source":    sourceState,
+		"buildFile": pickFields(nestedMap(spec, "buildFile"), "mode"),
+		"output":    outputState,
+	}
+	if len(cloneSecret) > 0 {
+		gitState["cloneSecret"] = pickFields(cloneSecret, "name")
+	}
+	if len(pushSecret) > 0 {
+		outputState["pushSecret"] = pickFields(pushSecret, "name")
+	}
+	if _, exists := spec["rebuild"]; exists {
+		projected["rebuild"] = pickFields(nestedMap(spec, "rebuild"), "mode")
+	}
+	if len(webhookSecret) > 0 {
+		projected["onPush"] = map[string]any{"webhookSecretRef": pickFields(webhookSecret, "name", "key")}
+	}
+	return projected
+}
+
+func nestedMap(object map[string]any, key string) map[string]any {
+	value, _ := object[key].(map[string]any)
+	return value
+}
+
+func pickFields(object map[string]any, fields ...string) map[string]any {
+	selected := make(map[string]any, len(fields))
+	for _, field := range fields {
+		if value, exists := object[field]; exists {
+			selected[field] = value
+		}
+	}
+	return selected
 }
 
 // Open returns the desired state of a record.
@@ -189,6 +247,11 @@ func (s State) Apply(obj any) error {
 			o.Annotations = overlay(o.Annotations, desired.Metadata.Annotations)
 			o.Type, o.Immutable = desired.Type, desired.Immutable
 			o.Data, o.StringData = maps.Clone(s.secret), nil
+		}
+	case *unstructured.Unstructured:
+		var desired imageBuildState
+		if err = json.Unmarshal([]byte(s.json), &desired); err == nil {
+			o.Object["spec"] = desired.Spec
 		}
 	default:
 		return fmt.Errorf("objects of type %T have no desired state", obj)

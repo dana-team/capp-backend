@@ -95,14 +95,14 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 		declaration{method: http.MethodPost, path: namespacePath + driftAccept, rule: read},
 		declaration{method: http.MethodPost, path: namespacePath + driftAdopt, rule: read},
 	)
-	for _, resource := range []string{"capps", configMaps, secrets} {
+	for _, resource := range []string{"capps", configMaps, secrets, "imagebuilds"} {
 		path := namespacePath + "/" + resource + "/:name"
 		declarations = append(declarations,
 			declaration{method: http.MethodPost, path: path + driftRevert, rule: write},
 			declaration{method: http.MethodPost, path: path + driftAccept, rule: read},
 		)
 	}
-	for _, resource := range []string{"capps", configMaps, secrets, "cfunc/pools", "cfunc/functions"} {
+	for _, resource := range []string{"capps", configMaps, secrets, "imagebuilds", "cfunc/pools", "cfunc/functions"} {
 		path := namespacePath + "/" + resource
 		declarations = append(declarations,
 			declaration{method: http.MethodGet, path: clusterPath + "/" + resource, rule: Rule{Category: Aggregate, AllowedRoles: read.AllowedRoles}},
@@ -119,6 +119,21 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 			)
 		}
 	}
+	declarations = append(declarations, declaration{
+		method: http.MethodPost,
+		path:   namespacePath + "/imagebuilds/:name/rebuild",
+		rule:   write,
+	})
+	declarations = append(declarations, declaration{
+		method: http.MethodPost,
+		path:   namespacePath + "/imagebuilds/:name/git-webhook",
+		rule:   Rule{Category: Public},
+	})
+	declarations = append(declarations, declaration{
+		method: http.MethodPost,
+		path:   namespacePath + "/imagebuilds/:name/migrate",
+		rule:   Rule{Category: Migration, AllowedRoles: write.AllowedRoles},
+	})
 	functionPath := namespacePath + "/cfunc/functions/:name"
 	declarations = append(declarations,
 		declaration{method: http.MethodPost, path: functionPath + "/test", rule: write},

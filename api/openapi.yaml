@@ -17,7 +17,7 @@ info:
       expire after 900 seconds by default; log in again instead of refreshing.
 
     Use `GET /api/v1/auth/mode` to discover which mode the server is running.
-    All resource endpoints require the `Authorization: Bearer <token>` header.
+    All user resource endpoints require the `Authorization: Bearer <token>` header. The GitLab ImageBuild webhook uses `X-Gitlab-Token` instead.
     LDAP tokens are verified locally and are not forwarded to Kubernetes.
     Authorization mode selects impersonation or backend policy checks. LDAP has
     no refresh sessions, OAuth browser routes, ADFS SSO, or MFA. Web clients must
@@ -116,6 +116,8 @@ tags:
     description: Namespace listing within a cluster
   - name: capps
     description: Capp resource management
+  - name: imagebuilds
+    description: Source ImageBuild intent and operator observations
   - name: configmaps
     description: ConfigMap resource management
   - name: secrets
@@ -1679,6 +1681,126 @@ components:
           type: [integer, "null"]
           minimum: 0
           example: 30
+
+    ImageBuildRequest:
+      type: object
+      required: [name, spec]
+      properties:
+        name:
+          type: string
+          description: Kubernetes resource name, required on create.
+        spec:
+          $ref: '#/components/schemas/ImageBuildRequestSpec'
+
+    ImageBuildRequestSpec:
+      type: object
+      required: [source, buildFile, output]
+      properties:
+        source:
+          type: object
+          required: [type, git]
+          properties:
+            type: {type: string, enum: [Git]}
+            contextDir: {type: string}
+            git:
+              type: object
+              required: [url]
+              properties:
+                url: {type: string, minLength: 1}
+                revision: {type: string}
+                cloneSecret: {type: string, description: Secret name only}
+        buildFile:
+          type: object
+          required: [mode]
+          properties:
+            mode: {type: string, enum: [Present, Absent]}
+        rebuild:
+          type: object
+          properties:
+            mode: {type: string, enum: [OnPush]}
+        output:
+          type: object
+          required: [image]
+          properties:
+            image: {type: string, minLength: 1, description: Writable repository without a tag or digest}
+            pushSecret: {type: string, description: Secret name only}
+        onPush:
+          type: object
+          required: [webhookSecretName, webhookSecretKey]
+          properties:
+            webhookSecretName: {type: string}
+            webhookSecretKey: {type: string}
+
+    ImageBuildResponseSpec:
+      type: object
+      required: [source, buildFile, output]
+      properties:
+        source:
+          type: object
+          required: [type, git]
+          properties:
+            type: {type: string, enum: [Git]}
+            contextDir: {type: string}
+            git:
+              type: object
+              required: [url]
+              properties:
+                url: {type: string}
+                revision: {type: string}
+                cloneSecret:
+                  type: object
+                  description: Secret reference; Secret values are never returned.
+                  required: [name]
+                  properties:
+                    name: {type: string}
+        buildFile:
+          type: object
+          required: [mode]
+          properties:
+            mode: {type: string, enum: [Present, Absent]}
+        rebuild:
+          type: object
+          properties:
+            mode: {type: string, enum: [OnPush]}
+        output:
+          type: object
+          required: [image]
+          properties:
+            image: {type: string}
+            pushSecret:
+              type: object
+              description: Secret reference; Secret values are never returned.
+              required: [name]
+              properties:
+                name: {type: string}
+        onPush:
+          type: object
+          required: [webhookSecretRef]
+          properties:
+            webhookSecretRef:
+              type: object
+              required: [name, key]
+              properties:
+                name: {type: string}
+                key: {type: string}
+
+    ImageBuild:
+      type: object
+      required: [name, namespace, spec]
+      properties:
+        name: {type: string}
+        namespace: {type: string}
+        spec: {$ref: '#/components/schemas/ImageBuildResponseSpec'}
+        status:
+          type: object
+          description: Read-only operator observations; no Secret values are returned.
+          properties:
+            conditions: {type: array, items: {type: object}}
+            buildRef: {type: string}
+            lastBuildRunRef: {type: string}
+            buildRunCounter: {type: integer, format: int64}
+            latestImage: {type: string}
+            onPush: {type: object, additionalProperties: true}
 
     CappRequest:
       type: object
@@ -4410,6 +4532,180 @@ paths:
           $ref: '#/components/responses/NotFound'
 
   # ── Capps ──────────────────────────────────────────────────────────────────────
+  /api/v1/clusters/{cluster}/namespaces/{namespace}/imagebuilds:
+    get:
+      tags: [imagebuilds]
+      summary: List ImageBuilds in a namespace
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+      responses:
+        "200":
+          description: ImageBuild list.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/ImageBuild'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [imagebuilds]
+      summary: Create an ImageBuild
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImageBuildRequest'}
+      responses:
+        "201":
+          description: ImageBuild created.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImageBuild'}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/Forbidden'}
+        "409": {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/clusters/{cluster}/namespaces/{namespace}/imagebuilds/{name}:
+    get:
+      tags: [imagebuilds]
+      summary: Get an ImageBuild
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+      responses:
+        "200":
+          description: ImageBuild intent and safe operator observations.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImageBuild'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/Forbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+
+    put:
+      tags: [imagebuilds]
+      summary: Replace ImageBuild intent
+      description: Replaces desired intent completely; omitted optional fields are cleared. Operator status is preserved.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImageBuildRequest'}
+      responses:
+        "200":
+          description: ImageBuild updated.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImageBuild'}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/Forbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {$ref: '#/components/responses/Conflict'}
+
+    delete:
+      tags: [imagebuilds]
+      summary: Delete an ImageBuild
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+      responses:
+        "204": {description: ImageBuild deleted.}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/Forbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/clusters/{cluster}/namespaces/{namespace}/imagebuilds/{name}/rebuild:
+    post:
+      tags: [imagebuilds]
+      summary: Request an ImageBuild rebuild
+      description: Records a requested output tag for the operator. A successful response does not indicate that a build has started or completed.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tag]
+              properties:
+                tag:
+                  type: string
+                  pattern: '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+      responses:
+        "202":
+          description: Rebuild request recorded or already pending with the same tag.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tag, accepted]
+                properties:
+                  tag: {type: string}
+                  accepted: {type: boolean, const: true}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/Forbidden'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/clusters/{cluster}/namespaces/{namespace}/imagebuilds/{name}/git-webhook:
+    post:
+      tags: [imagebuilds]
+      summary: Accept a webhook trigger for an ImageBuild
+      description: |
+        Records the supplied output tag for the named ImageBuild. Configure the
+        webhook sender to send a JSON body containing `tag`, for example
+        `{"tag":"release-1"}`. The tag selects the output image tag; it is
+        not inferred from a Git ref or commit. Authenticate GitLab deliveries
+        with `X-Gitlab-Token`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+        - name: X-Gitlab-Token
+          in: header
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tag]
+              properties:
+                tag:
+                  type: string
+                  pattern: '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+      responses:
+        "202": {description: Tag request durably recorded or already pending.}
+        "400": {$ref: '#/components/responses/BadRequest'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409": {$ref: '#/components/responses/Conflict'}
+        "503": {description: Target cluster or rebuild queue is unavailable; retry the delivery.}
+
   /api/v1/clusters/{cluster}/capps:
     get:
       tags: [capps]
