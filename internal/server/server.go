@@ -17,6 +17,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/middleware/policy"
 	"github.com/dana-team/capp-backend/internal/resources"
 	"github.com/dana-team/capp-backend/internal/resources/cluster/namespaces"
+	imagebuildhandler "github.com/dana-team/capp-backend/internal/resources/namespaced/imagebuilds"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/robots"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
 	"github.com/dana-team/capp-backend/internal/server/ui"
@@ -26,6 +27,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // Server wraps the http.Server and exposes a clean Start/Stop API.
@@ -69,6 +71,44 @@ func New(
 		opt(&options)
 	}
 	return newServer(cfg, version, authMgr, clusterMgr, registry, logger, options, rest.InClusterConfig)
+}
+
+func webhookCluster(mgr cluster.ClusterManager, targets map[string]policy.Target) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		name, namespace := c.Param("cluster"), c.Param("namespace")
+		cc, err := mgr.Get(name)
+		if err != nil {
+			_ = c.Error(fmt.Errorf("webhook cluster lookup: %w", err))
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		if !cc.IsHealthy() {
+			_ = c.Error(fmt.Errorf("webhook cluster %q is unhealthy", name))
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		if !mgr.IsNamespaceAllowed(cc, namespace) {
+			_ = c.Error(fmt.Errorf("webhook namespace %q is not allowed in cluster %q", namespace, name))
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		var k8sClient client.Client
+		if targets == nil {
+			k8sClient, err = mgr.ClientFor(cc, auth.ClusterCredential{})
+		} else if target, ok := targets[name]; ok {
+			k8sClient = target.ExecutionClient
+		}
+		if err != nil || k8sClient == nil {
+			if err == nil {
+				err = errors.New("webhook target unavailable")
+			}
+			_ = c.Error(fmt.Errorf("webhook client: %w", err))
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		c.Set(string(middleware.K8sClientKey), k8sClient)
+		c.Next()
+	}
 }
 
 func newServer(
@@ -204,6 +244,15 @@ func newServer(
 	if authorization == nil {
 		resourceGroup.Use(middleware.Auth(authMgr))
 		resourceGroup.Use(middleware.Cluster(clusterMgr))
+	}
+	if cfg.Resources.Imagebuilds.Enabled {
+		webhookGroup := engine.Group("/api/v1/clusters/:cluster")
+		var targets map[string]policy.Target
+		if authorization != nil {
+			targets = authorization.targets
+		}
+		webhookGroup.Use(webhookCluster(clusterMgr, targets))
+		imagebuildhandler.New().RegisterWebhookRoute(webhookGroup)
 	}
 	if cfg.Resources.Namespaces.Enabled {
 		if authorization != nil {

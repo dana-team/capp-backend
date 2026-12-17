@@ -31,6 +31,7 @@ import (
 	functionhandler "github.com/dana-team/capp-backend/internal/resources/namespaced/cfunc/functions"
 	poolhandler "github.com/dana-team/capp-backend/internal/resources/namespaced/cfunc/pools"
 	cmhandler "github.com/dana-team/capp-backend/internal/resources/namespaced/configmaps"
+	imagebuildhandler "github.com/dana-team/capp-backend/internal/resources/namespaced/imagebuilds"
 	secrethandler "github.com/dana-team/capp-backend/internal/resources/namespaced/secrets"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
 	"github.com/dana-team/capp-backend/internal/server"
@@ -39,6 +40,8 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -112,6 +115,7 @@ func main() {
 		"capprevisions":  cfg.Resources.Capprevisions.Enabled,
 		"configmaps":     cfg.Resources.Configmaps.Enabled,
 		"secrets":        cfg.Resources.Secrets.Enabled,
+		"imagebuilds":    cfg.Resources.Imagebuilds.Enabled,
 		"cfuncpools":     cfg.Resources.Cfunc.Enabled,
 		"cfuncfunctions": functionsEnabled,
 	}
@@ -129,6 +133,7 @@ func main() {
 	registry.Register(cappHandler.WithMaxLogStreams(cfg.Resources.Capps.MaxLogStreams).WithTracker(tracker))
 	registry.Register(revhandler.New(cfg.Sizes).WithTracker(tracker))
 	registry.Register(cmhandler.New().WithFunctionGuard(functionsEnabled).WithTracker(tracker))
+	registry.Register(imagebuildhandler.New().WithTracker(tracker).WithClusterManager(clusterMgr))
 	registry.Register(secrethandler.New().WithFunctionGuard(functionsEnabled).WithTracker(tracker))
 	registry.Register(tracking.NewAdopter(tracker, adoptedKinds(cfg.Resources)...))
 	poolHandler, err := poolhandler.New(cfg.Resources.Cfunc)
@@ -239,6 +244,13 @@ func adoptedKinds(cfg config.ResourcesConfig) []tracking.AdoptKind {
 	}
 	if cfg.Secrets.Enabled {
 		kinds = append(kinds, tracking.AdoptKind{Kind: desiredstate.KindSecret, NewList: func() client.ObjectList { return &corev1.SecretList{} }, Options: managed})
+	}
+	if cfg.Imagebuilds.Enabled {
+		kinds = append(kinds, tracking.AdoptKind{Kind: desiredstate.KindImageBuild, NewList: func() client.ObjectList {
+			list := &unstructured.UnstructuredList{}
+			list.SetGroupVersionKind(schema.GroupVersionKind{Group: consts.ImageBuildAPIGroup, Version: consts.ImageBuildAPIVersion, Kind: consts.ImageBuildResourceKind}.GroupVersion().WithKind(consts.ImageBuildResourceKind + "List"))
+			return list
+		}})
 	}
 	return kinds
 }

@@ -24,6 +24,9 @@ type Actions struct {
 	// Managed reports whether the API exposes an object. Nil means all.
 	Managed func(client.Object) bool
 
+	// ValidateRevert checks the desired object before it is written. May be nil.
+	ValidateRevert func(c *gin.Context, object client.Object) error
+
 	// Reverted runs after an object was reverted. May be nil.
 	Reverted func(c *gin.Context, k8sClient client.Client, object client.Object) error
 }
@@ -71,6 +74,12 @@ func (a Actions) revert(c *gin.Context) {
 	if err := desired.Apply(object); err != nil {
 		apierrors.Respond(c, apierrors.NewInternal(err))
 		return
+	}
+	if a.ValidateRevert != nil {
+		if err := a.ValidateRevert(c, object); err != nil {
+			apierrors.Respond(c, err)
+			return
+		}
 	}
 	if request.live == nil {
 		err = request.k8sClient.Create(c.Request.Context(), object)

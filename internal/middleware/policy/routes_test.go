@@ -66,6 +66,11 @@ func TestRoutesLookup(t *testing.T) {
 		{http.MethodGet, policyNamespaceRoute, policy.Namespace, true},
 		{http.MethodGet, policyNamespaceRoute + "/secrets", policy.Namespace, true},
 		{http.MethodPost, policyNamespaceRoute + "/secrets", policy.Namespace, true},
+		{http.MethodPost, policyNamespaceRoute + "/imagebuilds/:name/rebuild", policy.Namespace, true},
+		{http.MethodPost, policyNamespaceRoute + "/imagebuilds/:name/git-webhook", policy.Public, true},
+		{http.MethodPost, policyNamespaceRoute + "/imagebuilds/:name/drift/revert", policy.Namespace, true},
+		{http.MethodPost, policyNamespaceRoute + "/imagebuilds/:name/drift/accept", policy.Namespace, true},
+		{http.MethodPost, policyNamespaceRoute + "/imagebuilds/:name/migrate", policy.Migration, true},
 		{http.MethodPost, policyNamespaceRoute + "/capps/:name/migrate", policy.Migration, true},
 		{http.MethodPost, "/api/v1/clusters/:cluster/namespaces", policy.Administration, true},
 		{http.MethodPut, policyNamespaceRoute, policy.Administration, true},
@@ -98,6 +103,9 @@ func TestRoutesLookup(t *testing.T) {
 		{http.MethodDelete, policyNamespaceRoute + "/capps/:name/rollout/strategy", []string{authorization.RoleEditor}},
 		{http.MethodGet, policyNamespaceRoute + "/configmaps/:name/bound", []string{authorization.RoleViewer, authorization.RoleEditor}},
 		{http.MethodGet, policyNamespaceRoute + "/secrets/:name/bound", []string{authorization.RoleViewer, authorization.RoleEditor}},
+		{http.MethodPost, policyNamespaceRoute + "/imagebuilds/:name/rebuild", []string{authorization.RoleEditor}},
+		{http.MethodPost, policyNamespaceRoute + "/imagebuilds/:name/drift/revert", []string{authorization.RoleEditor}},
+		{http.MethodPost, policyNamespaceRoute + "/imagebuilds/:name/drift/accept", []string{authorization.RoleViewer, authorization.RoleEditor}},
 	} {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			rule, exists := rules.Lookup(route.method, route.path)
