@@ -162,12 +162,17 @@ func New(state *State, registry *resource.Registry) *cobra.Command {
 	migrateCmd := &cobra.Command{Use: "migrate", Short: "Migrate a resource to another cluster or namespace", Args: cobra.MinimumNArgs(1)}
 	rollbackCmd := &cobra.Command{Use: "rollback", Short: "Roll a resource back to a previous revision", Args: cobra.MinimumNArgs(1)}
 	rolloutCmd := &cobra.Command{Use: "rollout", Short: "Manage a staged rollout of a resource", Args: cobra.MinimumNArgs(1)}
+	rotateCmd := &cobra.Command{Use: "rotate", Short: "Replace the token of a resource", Args: cobra.MinimumNArgs(1)}
 
 	driftCmd, revertCmd, acceptCmd := newDriftCommand(state)
 
 	registry.MountAll(getCmd, createCmd, updateCmd, deleteCmd, migrateCmd, rollbackCmd, rolloutCmd)
 	registry.MountDrift(revertCmd, acceptCmd)
+	registry.MountRotate(rotateCmd)
 	root.AddCommand(getCmd, createCmd, updateCmd, deleteCmd, migrateCmd, rollbackCmd, rolloutCmd, driftCmd)
+	if rotateCmd.HasSubCommands() {
+		root.AddCommand(rotateCmd)
+	}
 
 	return root
 }
