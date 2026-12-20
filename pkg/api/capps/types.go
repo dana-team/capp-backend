@@ -116,8 +116,9 @@ type ScaleSpec struct {
 	MaxReplicas *int32 `json:"maxReplicas,omitempty"`
 
 	// ActivationScale is the minimum replica count the Capp starts with when it
-	// scales up from zero. It applies only while MinReplicas is unset (a
-	// MinReplicas of 0 counts as set). Optional; nil means the cluster's default.
+	// scales up from zero. It applies only while MinReplicas is unset or 0
+	// (container-app-operator v1.1.1 applies it only while MinReplicas is
+	// unset). Optional; nil means the cluster's default.
 	ActivationScale *int32 `json:"activationScale,omitempty"`
 
 	// ScaleDelaySeconds is the delay before the Autoscaler scales down to zero.
