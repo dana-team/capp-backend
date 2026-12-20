@@ -46,7 +46,7 @@ Clients pass credential Secret names as references and never read, transmit, or 
 
 ### Preserve operator ownership of triggers and lifecycle observations
 
-The CLI and MCP may submit only the on-demand rebuild request supported by the backend contract. They do not implement retries, cancellation, queueing, event deduplication, or history reconstruction. Status fields remain read-only operator observations, and deletion is an explicit ImageBuild operation independent of Capp lifecycle.
+The CLI and MCP may submit the on-demand rebuild request supported by the backend contract, separately from durable ImageBuild configuration. The configured `onPush` trigger and annotation-based rebuild requests are mutually exclusive for one ImageBuild; OnPush builds pin their source revision and output tag to the pushed commit SHA. Clients do not implement retries, cancellation, queueing, event deduplication, or history reconstruction. Status fields remain read-only operator observations, and deletion is an explicit ImageBuild operation independent of Capp lifecycle.
 
 ## Failure and security boundaries
 
