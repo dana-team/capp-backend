@@ -44,7 +44,7 @@ func (a *Adopter) RegisterRoutes(rg *gin.RouterGroup) {
 
 // adopt handles POST /api/v1/clusters/:cluster/namespaces/:namespace/drift/adopt.
 // It never changes an existing desired state. Kinds the caller may not list
-// or that are unavailable on the cluster are skipped.
+// are skipped.
 func (a *Adopter) adopt(c *gin.Context) {
 	if !a.tracker.Enabled() {
 		apierrors.Respond(c, apierrors.NewNotSupported("drift"))
@@ -74,7 +74,7 @@ func (a *Adopter) adoptKind(c *gin.Context, k8sClient client.Client, kind AdoptK
 	namespace := c.Param("namespace")
 	list := kind.NewList()
 	options := append([]client.ListOption{client.InNamespace(namespace)}, kind.Options...)
-	if err := k8sClient.List(c.Request.Context(), list, options...); k8serrors.IsForbidden(err) || meta.IsNoMatchError(err) {
+	if err := k8sClient.List(c.Request.Context(), list, options...); k8serrors.IsForbidden(err) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err

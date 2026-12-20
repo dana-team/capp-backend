@@ -336,6 +336,8 @@ type ResourcesConfig struct {
 // ImageBuildsConfig holds settings for ImageBuild routes.
 type ImageBuildsConfig struct {
 	ResourceToggle `mapstructure:",squash"`
+	// WebhookToken authenticates direct Git provider webhook deliveries.
+	WebhookToken string `mapstructure:"webhookToken"`
 }
 
 // CfuncConfig controls cfunc (function as a service), which runs on Fission.
@@ -896,6 +898,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("resources.configmaps.enabled", true)
 	v.SetDefault("resources.secrets.enabled", true)
 	v.SetDefault("resources.imagebuilds.enabled", true)
+	v.SetDefault("resources.imagebuilds.webhookToken", "")
 
 	// Desired state — disabled by default
 	v.SetDefault("desiredState.enabled", false)

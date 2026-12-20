@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -22,11 +21,9 @@ import (
 	api "github.com/dana-team/capp-backend/pkg/api/imagebuilds"
 	"github.com/gin-gonic/gin"
 	"github.com/google/go-containerregistry/pkg/name"
-	corev1 "k8s.io/api/core/v1"
 	apierrorsk8s "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -44,12 +41,13 @@ var imageBuildGVK = schema.GroupVersionKind{Group: apiGroup, Version: apiVersion
 
 // Handler implements the namespaced ImageBuild API.
 type Handler struct {
-	tracker    *tracking.Tracker
-	clusterMgr cluster.ClusterManager
+	webhookToken string
+	tracker      *tracking.Tracker
+	clusterMgr   cluster.ClusterManager
 }
 
 // New returns an ImageBuild handler.
-func New() *Handler { return &Handler{} }
+func New(webhookToken string) *Handler { return &Handler{webhookToken: webhookToken} }
 
 // WithTracker records ImageBuild intent and reports drift.
 func (h *Handler) WithTracker(tracker *tracking.Tracker) *Handler {
@@ -76,7 +74,7 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 	group.DELETE("/:name", h.delete)
 	group.POST("/:name/rebuild", h.rebuild)
 	group.POST("/:name/migrate", h.migrate)
-	tracking.Actions{Tracker: h.tracker, Kind: desiredstate.KindImageBuild, New: func() client.Object { return newObject("", "") }, ValidateRevert: h.validateRevert}.Register(group)
+	tracking.Actions{Tracker: h.tracker, Kind: desiredstate.KindImageBuild, New: func() client.Object { return newObject("", "") }}.Register(group)
 }
 
 // RegisterWebhookRoute registers the token-authenticated GitLab ingress route.
@@ -85,34 +83,7 @@ func (h *Handler) RegisterWebhookRoute(rg *gin.RouterGroup) {
 }
 
 func (h *Handler) gitWebhook(c *gin.Context) {
-	value, exists := c.Get(string(middleware.K8sClientKey))
-	baseClient, ok := value.(client.Client)
-	if !exists || !ok || baseClient == nil {
-		_ = c.Error(fmt.Errorf("webhook client unavailable"))
-		c.AbortWithStatus(http.StatusUnauthorized)
-		return
-	}
-	k8sClient := client.NewNamespacedClient(baseClient, c.Param("namespace"))
-	object := newObject(c.Param("namespace"), c.Param("name"))
-	if err := k8sClient.Get(c.Request.Context(), client.ObjectKeyFromObject(object), object); err != nil {
-		_ = c.Error(fmt.Errorf("webhook imagebuild lookup: %w", err))
-		c.AbortWithStatus(http.StatusUnauthorized)
-		return
-	}
-	secretName, _, nameErr := unstructured.NestedString(object.Object, "spec", "onPush", "webhookSecretRef", "name")
-	secretKey, _, keyErr := unstructured.NestedString(object.Object, "spec", "onPush", "webhookSecretRef", "key")
-	if nameErr != nil || keyErr != nil || secretName == "" || secretKey == "" {
-		c.AbortWithStatus(http.StatusUnauthorized)
-		return
-	}
-	var secret corev1.Secret
-	if err := k8sClient.Get(c.Request.Context(), client.ObjectKey{Namespace: object.GetNamespace(), Name: secretName}, &secret); err != nil {
-		_ = c.Error(fmt.Errorf("webhook secret lookup: %w", err))
-		c.AbortWithStatus(http.StatusUnauthorized)
-		return
-	}
-	token := string(secret.Data[secretKey])
-	if token == "" || !secureTokenEqual(c.GetHeader("X-Gitlab-Token"), token) {
+	if h.webhookToken == "" || !secureTokenEqual(c.GetHeader("X-Gitlab-Token"), h.webhookToken) {
 		c.AbortWithStatus(http.StatusUnauthorized)
 		return
 	}
@@ -130,7 +101,11 @@ func (h *Handler) gitWebhook(c *gin.Context) {
 		apierrors.Respond(c, apierrors.NewBadRequest("invalid request body"))
 		return
 	}
-	h.writeRebuildRequestForObject(c, k8sClient, object, *payload.Tag)
+	k8sClient, ok := webhookClient(c)
+	if !ok {
+		return
+	}
+	h.writeRebuildRequestWithClient(c, *payload.Tag, k8sClient)
 }
 
 func secureTokenEqual(got, want string) bool {
@@ -207,7 +182,7 @@ func (h *Handler) create(c *gin.Context) {
 		apierrors.Respond(c, apierrors.NewBadRequest("name is required"))
 		return
 	}
-	object, err := h.toObject(c, req, nil)
+	object, err := h.toObject(c, k8sClient, req, nil)
 	if err != nil {
 		apierrors.Respond(c, err)
 		return
@@ -251,7 +226,7 @@ func (h *Handler) update(c *gin.Context) {
 		return
 	}
 	req.Name = name
-	updated, err := h.toObject(c, req, current)
+	updated, err := h.toObject(c, k8sClient, req, current)
 	if err != nil {
 		apierrors.Respond(c, err)
 		return
@@ -311,6 +286,20 @@ func (h *Handler) writeRebuildRequest(c *gin.Context, tag string) {
 	if k8sClient == nil {
 		return
 	}
+	h.writeRebuildRequestWithClient(c, tag, k8sClient)
+}
+
+func webhookClient(c *gin.Context) (client.Client, bool) {
+	value, exists := c.Get(string(middleware.K8sClientKey))
+	k8sClient, ok := value.(client.Client)
+	if !exists || !ok {
+		apierrors.Respond(c, apierrors.NewInternal(fmt.Errorf("webhook Kubernetes client is unavailable")))
+		return nil, false
+	}
+	return k8sClient, true
+}
+
+func (h *Handler) writeRebuildRequestWithClient(c *gin.Context, tag string, k8sClient client.Client) {
 	object := newObject(c.Param("namespace"), c.Param("name"))
 	if err := k8sClient.Get(c.Request.Context(), client.ObjectKeyFromObject(object), object); err != nil {
 		if apierrorsk8s.IsNotFound(err) {
@@ -319,61 +308,44 @@ func (h *Handler) writeRebuildRequest(c *gin.Context, tag string) {
 		apierrors.Respond(c, err)
 		return
 	}
-	h.writeRebuildRequestForObject(c, k8sClient, object, tag)
-}
-
-func (h *Handler) writeRebuildRequestForObject(c *gin.Context, k8sClient client.Client, object *unstructured.Unstructured, tag string) {
-	key := client.ObjectKeyFromObject(object)
-	firstAttempt := true
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		if !firstAttempt {
-			object = newObject(key.Namespace, key.Name)
-			if err := k8sClient.Get(c.Request.Context(), key, object); err != nil {
-				if apierrorsk8s.IsNotFound(err) {
-					return apierrors.NewNotFound("ImageBuild", key.Name)
-				}
-				return err
-			}
+	annotations := object.GetAnnotations()
+	if pending := annotations[rebuildRequestAnnotation]; pending != "" {
+		if pending != tag {
+			apierrors.Respond(c, apierrors.NewConflict("an ImageBuild rebuild request is already pending"))
+			return
 		}
-		firstAttempt = false
-		annotations := object.GetAnnotations()
-		if pending := annotations[rebuildRequestAnnotation]; pending != "" {
-			if pending != tag {
-				return apierrors.NewConflict("an ImageBuild rebuild request is already pending")
-			}
-			return nil
-		}
-		requests, found, err := unstructured.NestedSlice(object.Object, "status", "pendingRebuildRequests")
-		if err == nil && found && len(requests) >= 100 {
-			return apierrors.NewConflict("the ImageBuild rebuild queue is full; retry later")
-		}
-		if annotations == nil {
-			annotations = make(map[string]string)
-		}
-		annotations[rebuildRequestAnnotation] = tag
-		object.SetAnnotations(annotations)
-		return k8sClient.Update(c.Request.Context(), object)
-	})
-	if err != nil {
+		c.JSON(http.StatusAccepted, gin.H{"tag": tag, "accepted": true})
+		return
+	}
+	requests, found, err := unstructured.NestedSlice(object.Object, "status", "pendingRebuildRequests")
+	if err == nil && found && len(requests) >= 100 {
+		apierrors.Respond(c, apierrors.NewConflict("the ImageBuild rebuild queue is full; retry later"))
+		return
+	}
+	if annotations == nil {
+		annotations = make(map[string]string)
+	}
+	annotations[rebuildRequestAnnotation] = tag
+	object.SetAnnotations(annotations)
+	if err := k8sClient.Update(c.Request.Context(), object); err != nil {
 		apierrors.Respond(c, err)
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"tag": tag, "accepted": true})
 }
 
-func (h *Handler) toObject(c *gin.Context, req request, current *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+func (h *Handler) toObject(c *gin.Context, k8sClient client.Client, req request, current *unstructured.Unstructured) (*unstructured.Unstructured, error) {
 	namespace := c.Param("namespace")
 	targetImage, err := validate(req.Spec)
 	if err != nil {
 		return nil, apierrors.NewBadRequest(err.Error())
 	}
-	reader, err := h.repositoryReader(c, c.Param("cluster"))
+	conflict, malformed, err := imageBuildRepositoryConflict(c.Request.Context(), k8sClient, targetImage, namespace, req.Name)
 	if err != nil {
 		return nil, apierrors.NewInternal(err)
 	}
-	conflict, err := imageBuildRepositoryConflict(c.Request.Context(), reader, targetImage, namespace, req.Name)
-	if err != nil {
-		return nil, apierrors.NewInternal(err)
+	if malformed != nil {
+		return nil, apierrors.NewInternal(malformed)
 	}
 	if conflict {
 		return nil, apierrors.NewConflict("an ImageBuild already owns this output repository")
@@ -390,38 +362,11 @@ func (h *Handler) toObject(c *gin.Context, req request, current *unstructured.Un
 	return object, nil
 }
 
-func (h *Handler) validateRevert(c *gin.Context, object client.Object) error {
-	build, ok := object.(*unstructured.Unstructured)
-	if !ok {
-		return apierrors.NewInternal(fmt.Errorf("unexpected ImageBuild object type %T", object))
-	}
-	image, found, err := unstructured.NestedString(build.Object, "spec", "output", "image")
-	if err != nil || !found {
-		return apierrors.NewInternal(fmt.Errorf("desired ImageBuild output image is invalid"))
-	}
-	wanted, err := imageRepository(image)
-	if err != nil {
-		return apierrors.NewInternal(err)
-	}
-	reader, err := h.repositoryReader(c, c.Param("cluster"))
-	if err != nil {
-		return apierrors.NewInternal(err)
-	}
-	conflict, err := imageBuildRepositoryConflict(c.Request.Context(), reader, wanted, build.GetNamespace(), build.GetName())
-	if err != nil {
-		return apierrors.NewInternal(err)
-	}
-	if conflict {
-		return apierrors.NewConflict("an ImageBuild already owns this output repository")
-	}
-	return nil
-}
-
-func imageBuildRepositoryConflict(ctx context.Context, k8sClient client.Client, wanted, excludeNamespace, excludeName string) (bool, error) {
+func imageBuildRepositoryConflict(ctx context.Context, k8sClient client.Client, wanted, excludeNamespace, excludeName string) (conflict bool, malformed error, err error) {
 	var list unstructured.UnstructuredList
 	list.SetGroupVersionKind(imageBuildGVK.GroupVersion().WithKind(consts.ImageBuildResourceKind + "List"))
 	if err := k8sClient.List(ctx, &list); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	for i := range list.Items {
 		item := &list.Items[i]
@@ -430,17 +375,18 @@ func imageBuildRepositoryConflict(ctx context.Context, k8sClient client.Client, 
 		}
 		image, found, err := unstructured.NestedString(item.Object, "spec", "output", "image")
 		if err != nil {
-			return false, apierrors.NewInternal(err)
+			malformed = err
+			continue
 		}
 		if !found {
 			continue
 		}
 		repository, err := imageRepository(image)
 		if err == nil && repository == wanted {
-			return true, nil
+			return true, malformed, nil
 		}
 	}
-	return false, nil
+	return false, malformed, nil
 }
 
 func validate(spec imageBuildSpec) (string, error) {
@@ -449,18 +395,6 @@ func validate(spec imageBuildSpec) (string, error) {
 	}
 	if strings.TrimSpace(spec.Source.Git.URL) == "" {
 		return "", fmt.Errorf("source.git.url is required")
-	}
-	if strings.Contains(spec.Source.Git.URL, "://") {
-		gitURL, err := url.Parse(spec.Source.Git.URL)
-		if err != nil {
-			return "", fmt.Errorf("source.git.url is invalid")
-		}
-		if gitURL.User != nil {
-			_, hasPassword := gitURL.User.Password()
-			if hasPassword || !strings.EqualFold(gitURL.Scheme, "ssh") {
-				return "", fmt.Errorf("source.git.url must not contain credentials; use cloneSecret")
-			}
-		}
 	}
 	if spec.BuildFile.Mode != "Present" && spec.BuildFile.Mode != "Absent" {
 		return "", fmt.Errorf("buildFile.mode must be Present or Absent")
@@ -509,12 +443,12 @@ func toSpec(spec imageBuildSpec) map[string]any {
 	if spec.Output.PushSecret != "" {
 		output["pushSecret"] = map[string]any{nameField: spec.Output.PushSecret}
 	}
-	source := map[string]any{"type": spec.Source.Type, "git": git}
-	if spec.Source.ContextDir != "" {
-		source["contextDir"] = spec.Source.ContextDir
-	}
 	result := map[string]any{
-		"source":    source,
+		"source": map[string]any{
+			"type":       spec.Source.Type,
+			"git":        git,
+			"contextDir": spec.Source.ContextDir,
+		},
 		"buildFile": map[string]any{"mode": spec.BuildFile.Mode},
 		"output":    output,
 	}

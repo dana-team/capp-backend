@@ -42,16 +42,17 @@ func (DriftToolSet) Name() string { return "drift" }
 
 // Kinds the drift tools act on.
 const (
-	driftKindCapp      = "capp"
-	driftKindConfigMap = "configmap"
-	driftKindSecret    = "secret"
-	driftKindNamespace = "namespace"
+	driftKindCapp       = "capp"
+	driftKindConfigMap  = "configmap"
+	driftKindSecret     = "secret"
+	driftKindImageBuild = "imagebuild"
+	driftKindNamespace  = "namespace"
 )
 
 type driftActionInput struct {
 	Cluster     string `json:"cluster" jsonschema:"the target cluster name"`
 	Namespace   string `json:"namespace" jsonschema:"the namespace of the object, or the namespace itself when kind is namespace"`
-	Kind        string `json:"kind" jsonschema:"capp, configmap, secret or namespace"`
+	Kind        string `json:"kind" jsonschema:"capp, configmap, secret, imagebuild or namespace"`
 	Name        string `json:"name,omitempty" jsonschema:"the object name; not used when kind is namespace"`
 	Generation  int64  `json:"generation" jsonschema:"drift.generation exactly as the get or list tool returned it (for a missing object, from the list's missing entries)"`
 	LiveVersion string `json:"liveVersion,omitempty" jsonschema:"drift.liveVersion exactly as returned; empty for a missing object"`
@@ -75,8 +76,10 @@ func (in driftActionInput) path() (string, error) {
 		collection = "configmaps"
 	case driftKindSecret:
 		collection = "secrets"
+	case driftKindImageBuild:
+		collection = "imagebuilds"
 	default:
-		return "", fmt.Errorf("kind must be %s, %s, %s or %s", driftKindCapp, driftKindConfigMap, driftKindSecret, driftKindNamespace)
+		return "", fmt.Errorf("kind must be %s, %s, %s, %s or %s", driftKindCapp, driftKindConfigMap, driftKindSecret, driftKindImageBuild, driftKindNamespace)
 	}
 	if in.Name == "" {
 		return "", fmt.Errorf("name is required for kind %s", in.Kind)

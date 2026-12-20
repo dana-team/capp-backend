@@ -464,7 +464,7 @@ cappctl create capps [flags]
 | `--metric`              | Scale metric: `concurrency`, `cpu`, `memory`, `rps`    |
 | `--state`               | Initial state: `enabled` or `disabled`                  |
 | `--min-replicas`        | Minimum replica count                                   |
-| `--activation-scale`    | Replicas to start when scaling up from zero (at least 1, up to the cluster's maximum). Applies only while the Capp can scale to zero, that is with no `--min-replicas` or `--min-replicas 0` (container-app-operator v1.1.1 ignores it at `--min-replicas 0`). Requires container-app-operator v1.1.1 or later on the cluster; an older CRD silently drops it |
+| `--activation-scale`    | Replicas to start when scaling up from zero (at least 1, up to the cluster's maximum). Applies only while the Capp has no minimum replica count; `--min-replicas 0` counts as one. Requires container-app-operator v1.1.1 or later on the cluster; an older CRD silently drops it |
 | `--scale-delay-seconds` | Delay before scaling down to zero                       |
 | `--container-name`      | Container name                                          |
 | `--container-port`      | Port the container listens on (Knative default `8080` if never set). Omitting it on update keeps the current port |
@@ -779,3 +779,36 @@ cappctl delete capps hello -y
 # 7. Log out
 cappctl logout
 ```
+
+### ImageBuild lifecycle
+
+ImageBuilds are independent of Capps. Configure durable intent in a JSON or YAML file; credential references contain Secret names, not Secret values:
+
+```yaml
+name: app-build
+spec:
+  source:
+    type: Git
+    git:
+      url: https://github.com/example/app.git
+      revision: main
+      cloneSecret: git-credentials
+  buildFile:
+    mode: Present
+  output:
+    image: registry.example.com/team/app
+    pushSecret: registry-credentials
+```
+
+```sh
+cappctl create imagebuilds app-build -f imagebuild.yaml
+cappctl get imagebuilds
+cappctl get imagebuilds app-build -o yaml
+cappctl update imagebuilds app-build -f imagebuild.yaml
+cappctl rebuild imagebuilds app-build --tag release-1
+cappctl delete imagebuilds app-build
+```
+
+Select the cluster and namespace through flags or the active context. Update replaces the entire configuration, clearing omitted optional fields. Configuration changes do not start a build. A rebuild response means the request was accepted, not that a build started or completed; inspect status separately. A published image does not imply a Capp rollout.
+
+OnPush requires `spec.rebuild.mode: OnPush` and `spec.onPush` webhook Secret name and key. OnPush and annotation rebuild requests are mutually exclusive. OnPush pins the build source revision and output tag to the pushed commit SHA.

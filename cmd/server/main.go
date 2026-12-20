@@ -133,7 +133,7 @@ func main() {
 	registry.Register(cappHandler.WithMaxLogStreams(cfg.Resources.Capps.MaxLogStreams).WithTracker(tracker))
 	registry.Register(revhandler.New(cfg.Sizes).WithTracker(tracker))
 	registry.Register(cmhandler.New().WithFunctionGuard(functionsEnabled).WithTracker(tracker))
-	registry.Register(imagebuildhandler.New().WithTracker(tracker).WithClusterManager(clusterMgr))
+	registry.Register(imagebuildhandler.New(cfg.Resources.Imagebuilds.WebhookToken).WithTracker(tracker).WithClusterManager(clusterMgr))
 	registry.Register(secrethandler.New().WithFunctionGuard(functionsEnabled).WithTracker(tracker))
 	registry.Register(tracking.NewAdopter(tracker, adoptedKinds(cfg.Resources)...))
 	poolHandler, err := poolhandler.New(cfg.Resources.Cfunc)

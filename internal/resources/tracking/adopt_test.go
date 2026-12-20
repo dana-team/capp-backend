@@ -17,9 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -86,23 +84,6 @@ func TestAdoptSkipsForbiddenKinds(t *testing.T) {
 	tracker, _ := trackingtest.New(t)
 	e := trackingtest.Engine(t, k8sClient, tracking.NewAdopter(tracker, kinds()...))
 	assert.Equal(t, []drift.AdoptedItem{{Kind: "Capp", Name: "app"}}, adopt(t, e).Adopted)
-}
-
-func TestAdopter(t *testing.T) {
-	k8sClient := testutil.FakeClientWithInterceptors(t, interceptor.Funcs{
-		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			if _, ok := list.(*unstructured.UnstructuredList); ok {
-				return &meta.NoKindMatchError{GroupKind: schema.GroupKind{Group: consts.ImageBuildAPIGroup, Kind: consts.ImageBuildResourceKind}}
-			}
-			return c.List(ctx, list, opts...)
-		},
-	}, &cappv1alpha1.Capp{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "app"}})
-	tracker, store := trackingtest.New(t)
-	missingKind := tracking.AdoptKind{Kind: desiredstate.KindImageBuild, NewList: func() client.ObjectList { return &unstructured.UnstructuredList{} }}
-	e := trackingtest.Engine(t, k8sClient, tracking.NewAdopter(tracker, missingKind, kinds()[0]))
-
-	assert.Equal(t, []drift.AdoptedItem{{Kind: "Capp", Name: "app"}}, adopt(t, e).Adopted)
-	assert.Equal(t, 1, store.Len())
 }
 
 func TestAdoptUnavailable(t *testing.T) {
