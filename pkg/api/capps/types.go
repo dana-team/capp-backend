@@ -173,6 +173,12 @@ type CappRequest struct {
 	// NFSVolumes lists NFS volumes to provision. Optional.
 	NFSVolumes []NFSVolume `json:"nfsVolumes,omitempty"`
 
+	// Labels are the client's labels, under common.ClientLabelPrefixes only.
+	// On update, omitted keeps the Capp's labels and sent replaces the
+	// client's labels. The operator copies a Capp's labels to its revisions,
+	// so changing them rolls out a new revision.
+	Labels map[string]string `json:"labels,omitempty"`
+
 	// SecretVolumes lists Kubernetes Secrets to mount as volumes. Optional.
 	SecretVolumes []SecretVolume `json:"secretVolumes,omitempty"`
 
