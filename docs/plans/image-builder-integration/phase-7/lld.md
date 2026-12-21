@@ -17,7 +17,7 @@ Both surfaces use one ImageBuild DTO and the Phase 6 API. This keeps resource in
 #### Shared API client and resource model contract
 
 - List/create use `/api/v1/clusters/{cluster}/namespaces/{namespace}/imagebuilds`; get/PUT/delete append `/{name}`; rebuild requests POST to `/{name}/rebuild`.
-- Create and PUT send `name` and durable `spec` using Phase 6 fields and enum values: `source`, `buildFile`, `output`, and optional `onPush`. Secret fields are names only. PUT is full replacement; omitted optional intent is cleared. Rebuild requests are a separate action and are never included in create or PUT intent.
+- Create and PUT send `name` and durable `spec` using Phase 6 fields and enum values: `source`, `buildFile`, `output`, and optional `rebuild` and `onPush` trigger configuration. OnPush configuration requires `rebuild.mode` to be `OnPush` together with `onPush`; this durable mode is not a rebuild request. The output image is an untagged repository, and Secret fields are names only. PUT is full replacement; omitted optional intent is cleared. Rebuild requests and their tags are a separate action and are never included in create or PUT intent.
 - `onPush` is a distinct trigger mode. It is mutually exclusive with annotation-based rebuild requests for one ImageBuild. OnPush builds pin both the BuildRun source revision and output tag to the pushed commit SHA; the clients preserve this configuration and describe its behavior without changing it.
 - Responses retain `name`, `namespace`, non-sensitive `spec`, optional read-only `status`, and returned list/drift/warning fields. Operator status is never sent back as intent.
 - Rebuild is a separate action requiring a valid `tag`; the backend writes it to the Phase 5 single-slot rebuild-request annotation. A different pending tag or a full operator queue is an error that can be retried. A successful response indicates request acceptance only, not build start or completion.
@@ -60,6 +60,8 @@ Expose the same lifecycle capabilities as MCP tools, using the authenticated bac
 
 - Each tool uses its supplied target and maps to the corresponding backend operation; authorization, validation, conflict, not-found, and transport failures are tool errors.
 - Create/update match CLI serialization and replacement behavior. Rebuild output indicates acceptance; later reads provide operator observations.
+
+### Aligned observations
 
 - Both surfaces distinguish accepted backend operations from operator build outcomes. They derive summaries only from returned status and do not infer success from missing or partial fields.
 - A build failure remains distinct from the last successful image when both are present. Image publication does not imply registry resolution or Capp rollout.

@@ -12,14 +12,14 @@
 
 **Outcome:** Add ImageBuild list, get, create, full-replacement update, rebuild-request, and delete commands backed by a shared ImageBuild DTO and API client, with human-readable summaries and complete structured responses.
 
-**Depends on:** [Phase 6 T01](../phase-6/tasks.md#t01--expose-the-namespaced-imagebuild-resource) for the ImageBuild resource routes and response contract; [Phase 6 T02](../phase-6/tasks.md#t02--configure-automatic-and-on-demand-rebuild) for the rebuild-request route.
+**Depends on:** [Phase 6 T01](../phase-6/tasks.md#t01--expose-the-namespaced-imagebuild-resource) for the ImageBuild resource routes and response contract; [Phase 6 T02](../phase-6/tasks.md#t02--support-explicit-on-demand-rebuild-requests) for the rebuild-request route.
 
 **Done when:**
 
 - Commands use the selected cluster, namespace, and authenticated backend client, and preserve backend authorization, validation, conflict, not-found, and transport failures as command errors.
 - Create and update send the Phase 6 intent fields; update is full replacement, Secret fields contain names only, and operator status is never sent as intent.
 - Rebuild requests use the separate action with a valid output tag; they are not create/update fields. Explain that `onPush` and annotation rebuild requests are mutually exclusive, and OnPush pins source revision and output tag to the pushed commit SHA.
-- Rebuild requires a valid output tag and reports acceptance only; missing or partial status and successful image publication do not imply build completion or Capp rollout.
+- Rebuild requires a valid output tag and reports acceptance only; missing or partial status does not imply build completion, and a published image does not imply Capp rollout.
 - Human-readable output summarizes only returned configuration and observations; JSON/YAML preserves the complete non-sensitive response, including warnings and partial or unknown status fields.
 - `docs/cappctl.md` documents the ImageBuild lifecycle commands and demonstrates configuration, status inspection, rebuild acceptance, and deletion.
 - Focused CLI and shared-client tests cover route and payload mapping, replacement semantics, error propagation, structured output, sensitive-data boundaries, and observation summaries.
@@ -30,7 +30,7 @@
 
 **Outcome:** Add MCP list, get, create, full-replacement update, rebuild-request, and delete tools that use the shared ImageBuild client and return the complete non-sensitive backend response under the caller's authorization context.
 
-**Depends on:** [T01 — Manage ImageBuild resources with cappctl](#t01--manage-imagebuild-resources-with-cappctl), which establishes the shared DTO and API client; [Phase 6 T01](../phase-6/tasks.md#t01--expose-the-namespaced-imagebuild-resource) for the resource routes and response contract; [Phase 6 T02](../phase-6/tasks.md#t02--configure-automatic-and-on-demand-rebuild) for the rebuild-request route.
+**Depends on:** [T01 — Manage ImageBuild resources with cappctl](#t01--manage-imagebuild-resources-with-cappctl), which establishes the shared DTO and API client; [Phase 6 T01](../phase-6/tasks.md#t01--expose-the-namespaced-imagebuild-resource) for the resource routes and response contract; [Phase 6 T02](../phase-6/tasks.md#t02--support-explicit-on-demand-rebuild-requests) for the rebuild-request route.
 
 **Done when:**
 
