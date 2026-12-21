@@ -7,6 +7,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/cli/capprevisions"
 	"github.com/dana-team/capp-backend/internal/cli/capps"
 	"github.com/dana-team/capp-backend/internal/cli/completion"
+	"github.com/dana-team/capp-backend/internal/cli/imagebuilds"
 	"github.com/dana-team/capp-backend/internal/cli/resource"
 	"github.com/dana-team/capp-backend/internal/cli/robots"
 	"github.com/dana-team/capp-backend/internal/cli/root"
@@ -22,6 +23,7 @@ func main() {
 	registry.Register(capps.New(state))
 	registry.Register(capprevisions.New(state))
 	registry.Register(robots.New(state))
+	registry.Register(imagebuilds.New(state))
 
 	rootCmd := root.New(state, registry)
 	rootCmd.Version = version

@@ -20,6 +20,8 @@ func TestDriftActionTools(t *testing.T) {
 		{"drift_revert", "capp", "web", "/api/v1/clusters/c1/namespaces/ns1/capps/web/drift/revert"},
 		{"drift_accept", "configmap", "settings", "/api/v1/clusters/c1/namespaces/ns1/configmaps/settings/drift/accept"},
 		{"drift_accept", "secret", "db", "/api/v1/clusters/c1/namespaces/ns1/secrets/db/drift/accept"},
+		{"drift_accept", "imagebuild", "build", "/api/v1/clusters/c1/namespaces/ns1/imagebuilds/build/drift/accept"},
+		{"drift_revert", "imagebuild", "build", "/api/v1/clusters/c1/namespaces/ns1/imagebuilds/build/drift/revert"},
 		{"drift_revert", "namespace", "", "/api/v1/clusters/c1/namespaces/ns1/drift/revert"},
 	}
 	for _, tt := range tests {

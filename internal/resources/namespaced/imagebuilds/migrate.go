@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/dana-team/capp-backend/internal/apierrors"
 	"github.com/dana-team/capp-backend/internal/auth"
@@ -50,12 +49,7 @@ func (h *Handler) migrate(c *gin.Context) {
 		return
 	}
 	excludeSource := req.DeleteSource && req.TargetCluster == c.Param("cluster")
-	reader, err := h.repositoryReader(c, req.TargetCluster)
-	if err != nil {
-		apierrors.Respond(c, apierrors.NewInternal(err))
-		return
-	}
-	if err := checkMigrationOutput(c.Request.Context(), reader, source, excludeSource); err != nil {
+	if err := checkMigrationOutput(c.Request.Context(), targetClient, source, excludeSource); err != nil {
 		apierrors.Respond(c, err)
 		return
 	}
@@ -75,11 +69,14 @@ func (h *Handler) migrate(c *gin.Context) {
 	warnings := h.tracker.Record(c, imageBuildRefFor(req.TargetCluster, req.TargetNamespace, target.GetName()), targetClient, target)
 	if req.DeleteSource {
 		uid, resourceVersion := source.GetUID(), source.GetResourceVersion()
-		deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
-		err := sourceClient.Delete(deleteCtx, source, client.Preconditions{UID: &uid, ResourceVersion: &resourceVersion})
-		cancel()
-		if err != nil && !apierrorsk8s.IsNotFound(err) {
-			apierrors.Respond(c, h.rollbackMigration(c, targetClient, target, req.TargetCluster, err))
+		if err := sourceClient.Delete(c.Request.Context(), source, client.Preconditions{UID: &uid, ResourceVersion: &resourceVersion}); err != nil {
+			cleanupErr := targetClient.Delete(c.Request.Context(), target)
+			_ = h.tracker.Forget(c, imageBuildRefFor(req.TargetCluster, req.TargetNamespace, target.GetName()), targetClient, target)
+			if cleanupErr != nil {
+				apierrors.Respond(c, apierrors.NewInternal(fmt.Errorf("migration source could not be removed and destination cleanup failed")))
+				return
+			}
+			apierrors.Respond(c, err)
 			return
 		}
 		warnings = append(warnings, h.tracker.Forget(c, imageBuildRef(c, source.GetNamespace(), source.GetName()), sourceClient, source)...)
@@ -88,39 +85,6 @@ func (h *Handler) migrate(c *gin.Context) {
 		Name: source.GetName(), SourceCluster: c.Param("cluster"), SourceNamespace: source.GetNamespace(),
 		TargetCluster: req.TargetCluster, TargetNamespace: req.TargetNamespace, SourceDeleted: req.DeleteSource, Warnings: warnings,
 	})
-}
-
-func (h *Handler) rollbackMigration(c *gin.Context, targetClient client.Client, target *unstructured.Unstructured, targetCluster string, sourceErr error) error {
-	// A conflict or transport failure leaves the source's state uncertain.
-	if !apierrorsk8s.IsForbidden(sourceErr) && !apierrorsk8s.IsInvalid(sourceErr) && !apierrorsk8s.IsBadRequest(sourceErr) {
-		return apierrors.NewInternal(fmt.Errorf("migration source state is uncertain; destination retained"))
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
-	defer cancel()
-	uid := target.GetUID()
-	if err := targetClient.Delete(ctx, target, client.Preconditions{UID: &uid}); err != nil {
-		return apierrors.NewInternal(fmt.Errorf("migration source could not be removed and destination cleanup failed"))
-	}
-	_ = h.tracker.Forget(c, imageBuildRefFor(targetCluster, target.GetNamespace(), target.GetName()), targetClient, target)
-	return sourceErr
-}
-
-func (h *Handler) repositoryReader(c *gin.Context, clusterName string) (client.Client, error) {
-	if !policy.Enabled(c) && clusterName == c.Param("cluster") {
-		value, ok := c.Get(string(middleware.AdminK8sClientKey))
-		if reader, valid := value.(client.Client); ok && valid && reader != nil {
-			return reader, nil
-		}
-		return nil, errors.New("cluster reader is unavailable")
-	}
-	if h.clusterMgr == nil {
-		return nil, errors.New("cluster manager is unavailable")
-	}
-	cc, err := h.clusterMgr.Get(clusterName)
-	if err != nil {
-		return nil, err
-	}
-	return h.clusterMgr.ClientFor(cc, auth.ClusterCredential{})
 }
 
 func (h *Handler) migrationClients(c *gin.Context, req api.MigrateRequest) (client.Client, client.Client, bool) {
@@ -221,9 +185,12 @@ func checkMigrationOutput(ctx context.Context, target client.Client, source *uns
 	if excludeSource {
 		excludeNamespace, excludeName = source.GetNamespace(), source.GetName()
 	}
-	conflict, err := imageBuildRepositoryConflict(ctx, target, wanted, excludeNamespace, excludeName)
+	conflict, malformed, err := imageBuildRepositoryConflict(ctx, target, wanted, excludeNamespace, excludeName)
 	if err != nil {
 		return err
+	}
+	if malformed != nil {
+		return apierrors.NewInternal(malformed)
 	}
 	if conflict {
 		return apierrors.NewConflict("an ImageBuild already owns this output repository on the target cluster")

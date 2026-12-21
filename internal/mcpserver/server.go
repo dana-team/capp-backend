@@ -9,7 +9,7 @@ type Config struct {
 	Backend Backend
 
 	// Enabled selectively disables tool sets by name (clusters, namespaces,
-	// capps, capprevisions, configmaps, secrets, drift, sizes, robots, skills). A name
+	// capps, capprevisions, configmaps, imagebuilds, secrets, drift, sizes, robots, skills). A name
 	// absent from the map is enabled by default.
 	Enabled map[string]bool
 }
@@ -45,6 +45,7 @@ func NewServer(cfg Config) *mcp.Server {
 	registry.Register(CappToolSet{})
 	registry.Register(CappRevisionToolSet{})
 	registry.Register(ConfigMapToolSet{})
+	registry.Register(ImageBuildToolSet{})
 	registry.Register(SecretToolSet{})
 	registry.Register(DriftToolSet{})
 	registry.Register(SizeToolSet{})

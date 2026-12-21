@@ -38,8 +38,7 @@ Ask the user for anything you cannot infer. Do not invent values.
 - **Scaling**: `scaleSpec.metric` (concurrency by default; rps, cpu or
   memory), `minReplicas` (set at least 1 if the app does background work or
   cannot afford a cold start), `maxReplicas`, `activationScale` (replicas to
-  start when scaling up from zero; works only when `minReplicas` is left out
-  or 0).
+  start when scaling up from zero; works only when `minReplicas` is left out).
 - **Reload**: set `reloadOnBoundResourceChange` if the app should restart
   when a Secret or ConfigMap it uses changes.
 

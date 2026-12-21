@@ -77,3 +77,15 @@ func (r *Registry) MountRotate(rotate *cobra.Command) {
 		}
 	}
 }
+
+// Rebuilder is implemented by resources that support explicit rebuild requests.
+type Rebuilder interface{ RegisterRebuildCommand(parent *cobra.Command) }
+
+// MountRebuild attaches rebuild commands.
+func (r *Registry) MountRebuild(parent *cobra.Command) {
+	for _, h := range r.handlers {
+		if v, ok := h.(Rebuilder); ok {
+			v.RegisterRebuildCommand(parent)
+		}
+	}
+}
