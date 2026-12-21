@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
 )
 
@@ -33,6 +34,57 @@ func testCapp() *cappv1alpha1.Capp {
 		}},
 	}}
 	return capp
+}
+
+func TestImageBuildStateKeepsIntentAndDropsOperatorState(t *testing.T) {
+	imageBuild := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": consts.ImageBuildAPIGroup + "/" + consts.ImageBuildAPIVersion,
+		"kind":       consts.ImageBuildResourceKind,
+		"metadata": map[string]any{
+			"name": "build", "namespace": "team-a",
+			"annotations": map[string]any{consts.ImageBuildRebuildRequestAnnotation: "release-2", "private-token": "secret-value"},
+		},
+		"spec": map[string]any{
+			"source": map[string]any{"type": "Git", "git": map[string]any{
+				"url": "https://example.test/repo", "cloneSecret": map[string]any{"name": "clone", "data": "secret-value"},
+			}},
+			"output":       map[string]any{"image": "registry.example/app", "pushSecret": map[string]any{"name": "push", "data": "secret-value"}},
+			"onPush":       map[string]any{"webhookSecretRef": map[string]any{"name": "hook", "key": "token", "data": "secret-value"}},
+			"privateToken": "secret-value",
+		},
+		"status": map[string]any{"latestImage": "registry.example/app:old", "buildRunCounter": int64(3)},
+	}}
+	desired, err := StateOf(imageBuild)
+	if err != nil {
+		t.Fatalf("StateOf(ImageBuild) error = %v", err)
+	}
+	if strings.Contains(desired.json, "secret-value") || strings.Contains(desired.json, "privateToken") || strings.Contains(desired.json, consts.ImageBuildRebuildRequestAnnotation) {
+		t.Errorf("ImageBuild desired state includes credential data: %s", desired.json)
+	}
+
+	live := imageBuild.DeepCopy()
+	live.Object["status"] = map[string]any{"latestImage": "registry.example/app:new"}
+	liveState, err := StateOf(live)
+	if err != nil {
+		t.Fatalf("StateOf(live ImageBuild) error = %v", err)
+	}
+	if fields := Compare(KindImageBuild, desired, liveState); len(fields) != 0 {
+		t.Errorf("Compare(ImageBuild) = %v, want no operator-state drift", fields)
+	}
+
+	if err := desired.Apply(live); err != nil {
+		t.Fatalf("Apply(ImageBuild) error = %v", err)
+	}
+	if got := live.GetAnnotations()[consts.ImageBuildRebuildRequestAnnotation]; got != "release-2" {
+		t.Errorf("rebuild-request annotation = %q, want unchanged pending request", got)
+	}
+	status, ok := live.Object["status"].(map[string]any)
+	if !ok {
+		t.Fatalf("restored ImageBuild status = %T, want object", live.Object["status"])
+	}
+	if got := status["latestImage"]; got != "registry.example/app:new" {
+		t.Errorf("latestImage after restore = %v, want fresh operator observation", got)
+	}
 }
 
 func mustState(t *testing.T, obj any) State {

@@ -20,6 +20,8 @@ const (
 	KindConfigMap Kind = "ConfigMap"
 	KindSecret    Kind = "Secret"
 	KindNamespace Kind = "Namespace"
+	// KindImageBuild identifies desired ImageBuild intent records.
+	KindImageBuild Kind = "ImageBuild"
 )
 
 // Source tells how the current desired state was recorded.

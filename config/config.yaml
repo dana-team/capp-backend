@@ -231,6 +231,8 @@ resources:
     maxLogStreams: 100
   capprevisions:
     enabled: true
+  imagebuilds:
+    enabled: true
 
   # cfunc (function as a service, on Fission). A client creates a pool of warm
   # pods from a flavor and a size; the images and resources behind them are set

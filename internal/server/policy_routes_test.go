@@ -16,6 +16,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/cfunc/functions"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/cfunc/pools"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/configmaps"
+	"github.com/dana-team/capp-backend/internal/resources/namespaced/imagebuilds"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/secrets"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
 	"github.com/dana-team/capp-backend/internal/testutil"
@@ -73,6 +74,7 @@ func policyRegistry(t testing.TB, optional bool) *resources.Registry {
 	r.Register(newCappsHandler(t, nil, config.ObservabilityConfig{}))
 	r.Register(revisions.New(config.CappSizes{}))
 	r.Register(configmaps.New())
+	r.Register(imagebuilds.New())
 	r.Register(secrets.New())
 	r.Register(tracking.NewAdopter(nil))
 	poolHandler, err := pools.New(config.CfuncConfig{})
