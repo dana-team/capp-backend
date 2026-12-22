@@ -878,6 +878,8 @@ components:
       type: object
       required: [name, pool, source]
       properties:
+        labels:
+          $ref: '#/components/schemas/ClientLabels'
         name:
           type: string
           description: Name of the function, a DNS label. On PUT the name in the URL is used.
@@ -919,6 +921,8 @@ components:
     CfuncFunctionResponse:
       type: object
       properties:
+        labels:
+          $ref: '#/components/schemas/ClientLabels'
         name:
           type: string
         namespace:
@@ -1068,10 +1072,29 @@ components:
             type: string
           example: [java, js, python, ruby]
 
+    ClientLabels:
+      type: object
+      additionalProperties:
+        type: string
+      description: |
+        The client's labels on the object. Keys must start with a prefix clients
+        may set (`studio.rcs.dana.io/`); any other key is refused with 400, as
+        labels outside it belong to the API and the platform. On create they are
+        added to the object. On update, omitting `labels` keeps the object's
+        labels, and sending it replaces the labels under the client prefixes
+        (an empty object removes them). A change is a write like any other: it
+        restarts Capps bound to a Secret or ConfigMap that opted in, and on a
+        Capp the operator copies labels to its revisions, so it rolls out a new
+        revision.
+      example:
+        studio.rcs.dana.io/app: tickets
+
     ConfigMapRequest:
       type: object
       required: [name]
       properties:
+        labels:
+          $ref: '#/components/schemas/ClientLabels'
         name:
           type: string
           example: my-config
@@ -1085,6 +1108,8 @@ components:
     ConfigMapUpdateRequest:
       type: object
       properties:
+        labels:
+          $ref: '#/components/schemas/ClientLabels'
         data:
           type: object
           additionalProperties:
@@ -1169,6 +1194,8 @@ components:
       type: object
       required: [name]
       properties:
+        labels:
+          $ref: '#/components/schemas/ClientLabels'
         name:
           type: string
           example: my-secret
@@ -1188,6 +1215,8 @@ components:
     SecretUpdateRequest:
       type: object
       properties:
+        labels:
+          $ref: '#/components/schemas/ClientLabels'
         data:
           type: object
           additionalProperties:
@@ -1796,6 +1825,8 @@ components:
       type: object
       required: [name]
       properties:
+        labels:
+          $ref: '#/components/schemas/ClientLabels'
         name:
           type: string
           example: my-app
@@ -2457,6 +2488,28 @@ components:
         type: string
       description: Kubernetes namespace.
       example: default
+
+    filterParam:
+      name: filter
+      in: query
+      required: false
+      style: form
+      explode: true
+      schema:
+        type: array
+        items:
+          type: string
+      description: |
+        The filter convention every list endpoint shares, whatever stores the
+        resource. Each value is `<field>=<value>`, an exact match; repeat the
+        parameter to require several, and an object is listed only when it
+        matches all of them. `labels.<key>` matches the object's label `<key>`,
+        for example `labels.studio.rcs.dana.io/app=tickets`. An endpoint lists
+        the fields it filters on, and any other field, or a value that is not
+        a valid label key or value, is refused with 400. With a filter,
+        `missing` (objects of the desired state that are gone) is not reported,
+        since the filter leaves objects out on purpose.
+      example: [labels.studio.rcs.dana.io/app=tickets]
 
     objectNameParam:
       name: name
@@ -3499,7 +3552,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/filterParam'
       responses:
+        "400":
+          description: The label selector does not parse (BAD_REQUEST).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         "200":
           description: Functions of the namespace.
           content:
@@ -3848,7 +3908,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/filterParam'
       responses:
+        "400":
+          description: The label selector does not parse (BAD_REQUEST).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         "200":
           description: ConfigMap list.
           content:
@@ -4115,7 +4182,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/filterParam'
       responses:
+        "400":
+          description: The label selector does not parse (BAD_REQUEST).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         "200":
           description: Secret list.
           content:
@@ -4730,7 +4804,14 @@ paths:
       parameters:
         - $ref: '#/components/parameters/clusterParam'
         - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/filterParam'
       responses:
+        "400":
+          description: The label selector does not parse (BAD_REQUEST).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         "200":
           description: Capp list.
           content:

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dana-team/capp-backend/internal/resources/clientlabels"
+
 	"github.com/dana-team/capp-backend/internal/cfuncsource"
 	"github.com/dana-team/capp-backend/internal/config"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/cfunc/pools"
@@ -312,6 +314,9 @@ func ToK8s(req FunctionRequest, existing *Objects, namespace string, pool *fissi
 	if err := Validate(req, namespace, settings); err != nil {
 		return nil, err
 	}
+	if err := clientlabels.Validate(req.Labels); err != nil {
+		return nil, err
+	}
 	if existing == nil {
 		existing = &Objects{}
 	}
@@ -362,6 +367,7 @@ func functionToK8s(req FunctionRequest, existing *fissionv1.Function, namespace 
 	if existing != nil {
 		fn = existing.DeepCopy()
 	}
+	fn.Labels = clientlabels.Apply(fn.Labels, req.Labels)
 
 	advanced := FunctionAdvanced{}
 	if req.Advanced != nil {
@@ -547,6 +553,7 @@ func FromK8s(objects *Objects, routerURL string, settings Settings) FunctionResp
 		Namespace:       fn.Namespace,
 		UID:             string(fn.UID),
 		ResourceVersion: fn.ResourceVersion,
+		Labels:          fn.Labels,
 		Pool:            fn.Spec.Environment.Name,
 		Entrypoint:      fn.Spec.Package.FunctionName,
 		TimeoutSeconds:  fn.Spec.FunctionTimeout,
