@@ -18,6 +18,30 @@ backend:
   url: "http://capp-backend.capp-platform-system.svc:8080"
   insecure: false
 
+# ── Public URL ───────────────────────────────────────────────────────────────
+# The external https base URL of this server, the issuer of the OAuth login
+# below. Empty means https://<route.hostname> when the route is enabled.
+publicURL: ""
+
+# ── OAuth login for Claude Desktop ───────────────────────────────────────────
+# Lets a user connect by signing in in the browser instead of supplying a
+# token. capp-mcp brokers the login to capp-backend by its auth mode:
+# OpenShift (add https://<host>/oauth/callback to capp-backend's
+# config.auth.openshift.additionalRedirectUris) or LDAP (a username and
+# password page). Passthrough mode has no browser login.
+oauth:
+  enabled: false
+  # base64 of 32 random bytes (openssl rand -base64 32), the same on every
+  # replica. Changing it signs every user out. Prefer existingSecret.
+  key: ""
+  # A Secret with the key under "oauth-key"; when set, key is ignored and no
+  # Secret is created.
+  existingSecret: ""
+  # Exact https redirect URIs a client may register. Empty means Claude's
+  # (https://claude.ai/api/mcp/auth_callback, https://claude.com/...).
+  # Loopback http callbacks are always allowed.
+  redirectUris: []
+
 # ── Server ────────────────────────────────────────────────────────────────────
 server:
   port: 8081

@@ -55,3 +55,21 @@ Container image reference.
 {{- $tag := .Values.image.tag | default .Chart.AppVersion -}}
 {{- printf "%s:%s" .Values.image.repository $tag -}}
 {{- end }}
+
+{{/*
+External base URL: publicURL, else https://<route.hostname> when the route is on.
+*/}}
+{{- define "capp-mcp.publicURL" -}}
+{{- if .Values.publicURL -}}
+{{- .Values.publicURL | trimSuffix "/" -}}
+{{- else if and .Values.route.enabled .Values.route.hostname -}}
+{{- printf "https://%s" .Values.route.hostname -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Name of the Secret holding the OAuth key.
+*/}}
+{{- define "capp-mcp.oauthSecretName" -}}
+{{- .Values.oauth.existingSecret | default (printf "%s-oauth" (include "capp-mcp.fullname" .)) -}}
+{{- end }}
