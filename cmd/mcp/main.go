@@ -21,6 +21,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// version is set at build time with -X main.version=<tag>; it becomes the
+// version of the plugin capp-mcp serves.
+var version = "dev"
+
 func main() {
 	var (
 		port         int
@@ -29,16 +33,26 @@ func main() {
 		publicURL    string
 		oauthKey     string
 		redirectURIs string
+		writePlugin  string
 	)
 	flag.IntVar(&port, "port", envOrInt("CAPP_MCP_PORT", 8081), "port to listen on (env: CAPP_MCP_PORT)")
 	flag.StringVar(&backendURL, "backend-url", envOr("CAPP_BACKEND_URL", "http://localhost:8080"), "capp-backend base URL (env: CAPP_BACKEND_URL)")
 	flag.BoolVar(&insecure, "insecure", envOr("CAPP_MCP_INSECURE", "") == "true", "skip TLS certificate verification when calling capp-backend (env: CAPP_MCP_INSECURE=true)")
-	flag.StringVar(&publicURL, "public-url", envOr("CAPP_MCP_PUBLIC_URL", ""), "external https base URL of this server; with --oauth-key, enables the OAuth login (env: CAPP_MCP_PUBLIC_URL)")
+	flag.StringVar(&publicURL, "public-url", envOr("CAPP_MCP_PUBLIC_URL", ""), "external https base URL of this server; enables GET /plugin.zip and, with --oauth-key, the OAuth login (env: CAPP_MCP_PUBLIC_URL)")
 	flag.StringVar(&oauthKey, "oauth-key", envOr("CAPP_MCP_OAUTH_KEY", ""), "base64 32-byte key sealing OAuth state, the same on every replica; enables the OAuth login (env: CAPP_MCP_OAUTH_KEY)")
 	flag.StringVar(&redirectURIs, "oauth-redirect-uris", envOr("CAPP_MCP_OAUTH_REDIRECT_URIS", strings.Join(oauth.DefaultRedirectURIs, ",")), "comma-separated https redirect URIs OAuth clients may register; loopback http is always allowed (env: CAPP_MCP_OAUTH_REDIRECT_URIS)")
+	flag.StringVar(&writePlugin, "write-plugin", "", "write the Claude plugin zip for --public-url to this path and exit")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	if writePlugin != "" {
+		if err := writePluginFile(writePlugin, publicURL); err != nil {
+			fmt.Fprintln(os.Stderr, "capp-mcp:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	addr := fmt.Sprintf(":%d", port)
 
@@ -86,6 +100,14 @@ func main() {
 		mcpHandler = authServer.RequireToken(mcpHandler)
 	}
 	mux.Handle("/mcp", mcpHandler)
+	if publicURL != "" {
+		plugin, err := mcpserver.PluginHandler(publicURL, version)
+		if err != nil {
+			logger.Error("building the plugin", "error", err)
+			os.Exit(1)
+		}
+		mux.Handle("GET /plugin.zip", plugin)
+	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -97,7 +119,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("capp-mcp starting", "port", port, "backendURL", backendURL,
+		logger.Info("capp-mcp starting", "port", port, "backendURL", backendURL, "version", version,
 			"publicURL", publicURL, "oauth", oauthKey != "")
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Error("server failed", "error", err)
@@ -144,4 +166,18 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// writePluginFile writes the plugin zip, for an administrator who hands it
+// out instead of linking to /plugin.zip.
+func writePluginFile(path, publicURL string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := mcpserver.BuildPlugin(f, publicURL, version); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }

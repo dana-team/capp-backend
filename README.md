@@ -565,7 +565,7 @@ go build -o bin/capp-mcp ./cmd/mcp/...
 | `--backend-url` | `CAPP_BACKEND_URL` | `http://localhost:8080` | capp-backend base URL to proxy tool calls to |
 | `--insecure` | `CAPP_MCP_INSECURE` | `false` | Skip TLS certificate verification when calling capp-backend |
 
-The server exposes `POST /mcp` (Streamable HTTP transport) and `GET /healthz` (liveness probe). Tool sets can be individually disabled via `mcpserver.Config.Enabled` (see `internal/mcpserver/registry.go`).
+The server exposes `POST /mcp` (Streamable HTTP transport) and `GET /healthz` (liveness probe). With a public URL and an OAuth key it also serves the RCS Claude Desktop plugin (`GET /plugin.zip`) and a browser login for it; see [RCS in Claude Desktop](docs/claude-plugin.md). Tool sets can be individually disabled via `mcpserver.Config.Enabled` (see `internal/mcpserver/registry.go`).
 
 ### Tool sets
 
