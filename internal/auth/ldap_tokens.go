@@ -129,6 +129,9 @@ func ldapTokenCredential(claims jwt.MapClaims) (ClusterCredential, error) {
 	if _, ok := claims["iat"].(float64); !ok {
 		return ClusterCredential{}, ErrUnauthenticated
 	}
+	if exp, ok := claims["exp"].(float64); !ok || exp <= 0 {
+		return ClusterCredential{}, ErrUnauthenticated
+	}
 	if claims["token_use"] != "access" {
 		return ClusterCredential{}, ErrUnauthenticated
 	}

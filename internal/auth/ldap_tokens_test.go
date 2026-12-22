@@ -165,6 +165,7 @@ func TestLDAPTokensVerify(t *testing.T) {
 		{name: "missing expiry", claim: "exp", want: ErrUnauthenticated},
 		{name: "string expiry", claim: "exp", value: "9999999999", want: ErrUnauthenticated},
 		{name: "zero expiry", claim: "exp", value: 0, want: ErrUnauthenticated},
+		{name: "negative expiry", claim: "exp", value: -1, want: ErrUnauthenticated},
 		{name: "missing issued at", claim: "iat", want: ErrUnauthenticated},
 		{name: "string issued at", claim: "iat", value: "0", want: ErrUnauthenticated},
 		{name: "future issued at", claim: "iat", value: tokens.now().Unix() + 1, want: ErrUnauthenticated},
