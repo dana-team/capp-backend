@@ -172,6 +172,7 @@ func newServer(
 
 	// ── Capp size definitions (no auth required) ────────────────────────────
 	engine.GET("/api/v1/sizes", cappSizes(cfg.Sizes))
+	engine.GET("/api/v1/cli/downloads", cliDownloads(version, cfg.Server.CLIDownloadBaseURL, logger))
 
 	// ── cfunc flavor and size names (no auth required) ──────────────────────
 	if cfg.Resources.Cfunc.Enabled {

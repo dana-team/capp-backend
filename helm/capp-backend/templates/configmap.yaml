@@ -13,6 +13,7 @@ data:
       readTimeoutSeconds: {{ .Values.config.server.readTimeoutSeconds }}
       writeTimeoutSeconds: {{ .Values.config.server.writeTimeoutSeconds }}
       idleTimeoutSeconds: {{ .Values.config.server.idleTimeoutSeconds }}
+      cliDownloadBaseURL: {{ .Values.config.server.cliDownloadBaseURL | quote }}
       corsAllowedOrigins:
         {{- toYaml .Values.config.server.corsAllowedOrigins | nindent 8 }}
 

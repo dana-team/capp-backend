@@ -71,7 +71,7 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 		rule   Rule
 	}
 	var declarations []declaration
-	for _, path := range []string{"/healthz", "/readyz", "/docs", "/ui/scalar.js", "/openapi.yaml", "/api/v1/sizes", "/api/v1/cfunc/flavors", "/api/v1/cfunc/sizes", "/api/v1/auth/mode", "/api/v1/auth/openshift/authorize"} {
+	for _, path := range []string{"/healthz", "/readyz", "/docs", "/ui/scalar.js", "/openapi.yaml", "/api/v1/sizes", "/api/v1/cli/downloads", "/api/v1/cfunc/flavors", "/api/v1/cfunc/sizes", "/api/v1/auth/mode", "/api/v1/auth/openshift/authorize"} {
 		declarations = append(declarations, declaration{method: http.MethodGet, path: path, rule: Rule{Category: Public}})
 	}
 	for _, path := range []string{"/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/openshift/callback"} {

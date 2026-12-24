@@ -2896,6 +2896,40 @@ paths:
         "500":
           $ref: '#/components/responses/InternalError'
 
+  # ── CLI downloads ─────────────────────────────────────────────────────────────
+  /api/v1/cli/downloads:
+    get:
+      summary: List matching CLI downloads
+      description: Returns an empty list when downloads are disabled or the build has no release version. The artifact base URL must contain version directories with cappctl binaries and cappctl-sha256sums.
+      security: []
+      responses:
+        "200":
+          description: Backend version and available CLI downloads.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, downloads]
+                properties:
+                  version:
+                    type: string
+                  downloads:
+                    type: array
+                    items:
+                      type: object
+                      required: [os, arch, url, sha256]
+                      properties:
+                        os:
+                          type: string
+                        arch:
+                          type: string
+                        url:
+                          type: string
+                        sha256:
+                          type: string
+        "503":
+          description: The configured artifact source or matching release is unavailable.
+
   # ── Sizes ─────────────────────────────────────────────────────────────────────
   /api/v1/sizes:
     get:
