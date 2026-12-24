@@ -14,11 +14,12 @@ type Request struct {
 
 // Spec is the durable ImageBuild configuration accepted by the backend.
 type Spec struct {
-	Source    Source    `json:"source"`
-	BuildFile BuildFile `json:"buildFile"`
-	Rebuild   *Rebuild  `json:"rebuild,omitempty"`
-	Output    Output    `json:"output"`
-	OnPush    *OnPush   `json:"onPush,omitempty"`
+	Source     Source      `json:"source"`
+	BuildFile  BuildFile   `json:"buildFile"`
+	Rebuild    *Rebuild    `json:"rebuild,omitempty"`
+	Output     Output      `json:"output"`
+	OnPush     *OnPush     `json:"onPush,omitempty"`
+	GitWebhook *GitWebhook `json:"gitWebhook,omitempty"`
 }
 
 type Source struct {
@@ -49,6 +50,12 @@ type Output struct {
 type OnPush struct {
 	WebhookSecretName string `json:"webhookSecretName"`
 	WebhookSecretKey  string `json:"webhookSecretKey"`
+}
+
+// GitWebhook selects the namespace Secret used to authenticate Capp webhook deliveries.
+type GitWebhook struct {
+	SecretName string `json:"secretName"`
+	SecretKey  string `json:"secretKey"`
 }
 
 // Response includes non-sensitive configuration and operator observations.

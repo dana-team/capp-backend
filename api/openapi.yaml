@@ -1759,6 +1759,13 @@ components:
           properties:
             webhookSecretName: {type: string}
             webhookSecretKey: {type: string}
+        gitWebhook:
+          type: object
+          description: Namespace Secret reference used for Capp Git webhook authentication; Secret values are never returned.
+          required: [secretName, secretKey]
+          properties:
+            secretName: {type: string}
+            secretKey: {type: string}
 
     ImageBuildResponseSpec:
       type: object
@@ -1802,6 +1809,13 @@ components:
           properties:
             webhookSecretName: {type: string}
             webhookSecretKey: {type: string}
+        gitWebhook:
+          type: object
+          description: Namespace Secret reference used for Capp Git webhook authentication; Secret values are never returned.
+          required: [secretName, secretKey]
+          properties:
+            secretName: {type: string}
+            secretKey: {type: string}
 
     ImageBuild:
       type: object
@@ -4740,8 +4754,10 @@ paths:
         Records the supplied output tag for the named ImageBuild. Configure the
         webhook sender to send a JSON body containing `tag`, for example
         `{"tag":"release-1"}`. The tag selects the output image tag; it is
-        not inferred from a Git ref or commit. Authenticate GitLab deliveries
-        with `X-Gitlab-Token`.
+        not inferred from a Git ref or commit. Authenticate deliveries with the
+        token in the target ImageBuild's `gitWebhook` Secret, sent in
+        `X-Gitlab-Token`. Standard GitLab push payloads need a template or
+        intermediary to provide the top-level `tag` field.
       security: []
       parameters:
         - $ref: '#/components/parameters/clusterParam'

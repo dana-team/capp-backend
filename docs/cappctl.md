@@ -798,6 +798,9 @@ spec:
   output:
     image: registry.example.com/team/app
     pushSecret: registry-credentials
+  gitWebhook:
+    secretName: app-build-webhook
+    secretKey: token
 ```
 
 ```sh
@@ -808,6 +811,10 @@ cappctl update imagebuilds app-build -f imagebuild.yaml
 cappctl rebuild imagebuilds app-build --tag release-1
 cappctl delete imagebuilds app-build
 ```
+
+Create the `app-build-webhook` Secret in the ImageBuild namespace with the `token` key set to a random webhook token. Send requests to `/api/v1/clusters/<cluster>/namespaces/<namespace>/imagebuilds/app-build/git-webhook` with that token in `X-Gitlab-Token` and a JSON body such as `{"tag":"release-1"}`. Standard GitLab push payloads do not contain this top-level `tag` field; use a webhook payload template or an intermediary that supplies the intended output tag. Capp reads the referenced Secret when a webhook arrives. This reference is separate from `onPush`, which configures the Image Builder Operator webhook; the two trigger modes cannot be enabled together.
+
+The backend identity configured for the target cluster must have Kubernetes `get` permission on the referenced Secret in the ImageBuild namespace. In Kubernetes authorization mode, grant this permission to that backend identity; webhook requests do not use the credentials of the user who configured the ImageBuild.
 
 Select the cluster and namespace through flags or the active context. Update replaces the entire configuration, clearing omitted optional fields. Configuration changes do not start a build. A rebuild response means the request was accepted, not that a build started or completed; inspect status separately. A published image does not imply a Capp rollout.
 

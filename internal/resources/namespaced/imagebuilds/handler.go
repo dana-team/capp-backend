@@ -16,11 +16,13 @@ import (
 	"github.com/dana-team/capp-backend/internal/desiredstate"
 	"github.com/dana-team/capp-backend/internal/middleware"
 	"github.com/dana-team/capp-backend/internal/resources/consts"
+	webhookconfig "github.com/dana-team/capp-backend/internal/resources/imagebuilds"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
 	api "github.com/dana-team/capp-backend/pkg/api/imagebuilds"
 	"github.com/gin-gonic/gin"
 	"github.com/google/go-containerregistry/pkg/name"
+	corev1 "k8s.io/api/core/v1"
 	apierrorsk8s "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -41,13 +43,12 @@ var imageBuildGVK = schema.GroupVersionKind{Group: apiGroup, Version: apiVersion
 
 // Handler implements the namespaced ImageBuild API.
 type Handler struct {
-	webhookToken string
-	tracker      *tracking.Tracker
-	clusterMgr   cluster.ClusterManager
+	tracker    *tracking.Tracker
+	clusterMgr cluster.ClusterManager
 }
 
 // New returns an ImageBuild handler.
-func New(webhookToken string) *Handler { return &Handler{webhookToken: webhookToken} }
+func New() *Handler { return &Handler{} }
 
 // WithTracker records ImageBuild intent and reports drift.
 func (h *Handler) WithTracker(tracker *tracking.Tracker) *Handler {
@@ -83,7 +84,24 @@ func (h *Handler) RegisterWebhookRoute(rg *gin.RouterGroup) {
 }
 
 func (h *Handler) gitWebhook(c *gin.Context) {
-	if h.webhookToken == "" || !secureTokenEqual(c.GetHeader("X-Gitlab-Token"), h.webhookToken) {
+	k8sClient, ok := webhookClient(c)
+	if !ok {
+		return
+	}
+	object := newObject(c.Param("namespace"), c.Param("name"))
+	if err := k8sClient.Get(c.Request.Context(), client.ObjectKeyFromObject(object), object); err != nil {
+		if apierrorsk8s.IsNotFound(err) {
+			c.AbortWithStatus(http.StatusUnauthorized)
+		} else {
+			apierrors.Respond(c, apierrors.NewInternal(err))
+		}
+		return
+	}
+	token, ok := h.webhookAuthenticationToken(c, k8sClient, object)
+	if !ok {
+		return
+	}
+	if token == "" || !secureTokenEqual(c.GetHeader("X-Gitlab-Token"), token) {
 		c.AbortWithStatus(http.StatusUnauthorized)
 		return
 	}
@@ -101,11 +119,28 @@ func (h *Handler) gitWebhook(c *gin.Context) {
 		apierrors.Respond(c, apierrors.NewBadRequest("invalid request body"))
 		return
 	}
-	k8sClient, ok := webhookClient(c)
-	if !ok {
-		return
+	h.writeRebuildRequestForObject(c, *payload.Tag, k8sClient, object)
+}
+
+func (h *Handler) webhookAuthenticationToken(c *gin.Context, k8sClient client.Client, object *unstructured.Unstructured) (string, bool) {
+	annotations := object.GetAnnotations()
+	secretName := annotations[consts.ImageBuildGitWebhookSecretNameAnnotation]
+	secretKey := annotations[consts.ImageBuildGitWebhookSecretKeyAnnotation]
+	if secretName == "" || secretKey == "" {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return "", false
 	}
-	h.writeRebuildRequestWithClient(c, *payload.Tag, k8sClient)
+	secret := &corev1.Secret{}
+	secretRef := client.ObjectKey{Namespace: object.GetNamespace(), Name: secretName}
+	if err := k8sClient.Get(c.Request.Context(), secretRef, secret); err != nil {
+		if apierrorsk8s.IsNotFound(err) {
+			c.AbortWithStatus(http.StatusUnauthorized)
+		} else {
+			apierrors.Respond(c, apierrors.NewInternal(err))
+		}
+		return "", false
+	}
+	return string(secret.Data[secretKey]), true
 }
 
 func secureTokenEqual(got, want string) bool {
@@ -308,6 +343,10 @@ func (h *Handler) writeRebuildRequestWithClient(c *gin.Context, tag string, k8sC
 		apierrors.Respond(c, err)
 		return
 	}
+	h.writeRebuildRequestForObject(c, tag, k8sClient, object)
+}
+
+func (h *Handler) writeRebuildRequestForObject(c *gin.Context, tag string, k8sClient client.Client, object *unstructured.Unstructured) {
 	annotations := object.GetAnnotations()
 	if pending := annotations[rebuildRequestAnnotation]; pending != "" {
 		if pending != tag {
@@ -359,6 +398,7 @@ func (h *Handler) toObject(c *gin.Context, k8sClient client.Client, req request,
 	if err := unstructured.SetNestedMap(object.Object, spec, "spec"); err != nil {
 		return nil, apierrors.NewInternal(err)
 	}
+	object.SetAnnotations(webhookconfig.SetGitWebhookAnnotations(object.GetAnnotations(), req.Spec.GitWebhook))
 	return object, nil
 }
 
@@ -411,6 +451,12 @@ func validate(spec imageBuildSpec) (string, error) {
 	}
 	if spec.OnPush != nil && (spec.OnPush.WebhookSecretName == "" || spec.OnPush.WebhookSecretKey == "") {
 		return "", fmt.Errorf("onPush requires webhookSecretName and webhookSecretKey")
+	}
+	if spec.GitWebhook != nil && (spec.GitWebhook.SecretName == "" || spec.GitWebhook.SecretKey == "") {
+		return "", fmt.Errorf("gitWebhook requires secretName and secretKey")
+	}
+	if spec.GitWebhook != nil && spec.OnPush != nil {
+		return "", fmt.Errorf("gitWebhook cannot be combined with onPush")
 	}
 	return targetImage, nil
 }
@@ -497,10 +543,10 @@ func toResponse(object *unstructured.Unstructured) response {
 	if onPush, ok := status["onPush"].(map[string]any); ok {
 		safeStatus["onPush"] = safeOnPushStatus(onPush)
 	}
-	return response{Name: object.GetName(), Namespace: object.GetNamespace(), Spec: safeSpec(spec), Status: safeStatus}
+	return response{Name: object.GetName(), Namespace: object.GetNamespace(), Spec: safeSpec(spec, object.GetAnnotations()), Status: safeStatus}
 }
 
-func safeSpec(spec map[string]any) map[string]any {
+func safeSpec(spec map[string]any, annotations map[string]string) map[string]any {
 	safe := map[string]any{}
 	if source, ok := spec["source"].(map[string]any); ok {
 		safe["source"] = safeSourceSpec(source)
@@ -527,6 +573,9 @@ func safeSpec(spec map[string]any) map[string]any {
 				"webhookSecretKey":  secret["key"],
 			}
 		}
+	}
+	if webhook := webhookconfig.GitWebhookFromAnnotations(annotations); webhook != nil {
+		safe["gitWebhook"] = webhook
 	}
 	return safe
 }
