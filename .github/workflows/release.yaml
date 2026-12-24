@@ -264,6 +264,7 @@ jobs:
             -o cappctl-linux-amd64   ./cmd/cappctl/
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "-X main.version=${GITHUB_REF_NAME}" \
             -o cappctl-windows-amd64.exe ./cmd/cappctl/
+          sha256sum cappctl-linux-amd64 cappctl-windows-amd64.exe > cappctl-sha256sums
 
       - name: Check the linux binary runs on the image base
         run: |

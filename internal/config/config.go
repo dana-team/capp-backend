@@ -42,6 +42,9 @@ type ServerConfig struct {
 	// cross-origin requests from. Use ["*"] to allow all origins (not
 	// recommended in production).
 	CORSAllowedOrigins []string `mapstructure:"corsAllowedOrigins"`
+
+	// CLIDownloadBaseURL is the public base URL for versioned CLI artifacts.
+	CLIDownloadBaseURL string `mapstructure:"cliDownloadBaseURL"`
 }
 
 // OpenShiftConfig holds settings for the OpenShift OAuth auth mode.
@@ -845,6 +848,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.writeTimeoutSeconds", 30)
 	v.SetDefault("server.idleTimeoutSeconds", 60)
 	v.SetDefault("server.corsAllowedOrigins", []string{})
+	v.SetDefault("server.cliDownloadBaseURL", "")
 
 	// Authorization
 	v.SetDefault("authorization.mode", AuthorizationModeKubernetes)
