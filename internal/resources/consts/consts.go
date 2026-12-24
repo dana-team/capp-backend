@@ -14,6 +14,10 @@ const (
 	ImageBuildResourceKind = "ImageBuild"
 	// ImageBuildRebuildRequestAnnotation is the operator's single-slot request trigger.
 	ImageBuildRebuildRequestAnnotation = ImageBuildAPIGroup + "/rebuild-request"
+	// ImageBuildGitWebhookSecretNameAnnotation stores the namespace Secret name for Capp webhook auth.
+	ImageBuildGitWebhookSecretNameAnnotation = ImageBuildAPIGroup + "/git-webhook-secret-name"
+	// ImageBuildGitWebhookSecretKeyAnnotation stores the Secret key for Capp webhook auth.
+	ImageBuildGitWebhookSecretKeyAnnotation = ImageBuildAPIGroup + "/git-webhook-secret-key"
 
 	// BoundResourceRolloutAnnotation set to "true" on a Capp opts it in to a
 	// restart when a Secret or ConfigMap it references is updated.

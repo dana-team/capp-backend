@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/dana-team/capp-backend/internal/resources/consts"
+	webhookconfig "github.com/dana-team/capp-backend/internal/resources/imagebuilds"
+	imagebuildapi "github.com/dana-team/capp-backend/pkg/api/imagebuilds"
 	"github.com/dana-team/capp-backend/pkg/k8s"
 	cappv1alpha1 "github.com/dana-team/container-app-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -108,7 +110,7 @@ func StateOf(obj any) (State, error) {
 			return State{}, fmt.Errorf("objects of type %T have no desired state", obj)
 		}
 		spec, _, _ := unstructured.NestedMap(o.Object, "spec")
-		projected = imageBuildState{Spec: imageBuildSpecOf(spec)}
+		projected = imageBuildState{Spec: imageBuildSpecOf(spec, o.GetAnnotations())}
 	case NamespaceState:
 		projected = o.normalized()
 	default:
@@ -125,7 +127,7 @@ type imageBuildState struct {
 	Spec map[string]any `json:"spec"`
 }
 
-func imageBuildSpecOf(spec map[string]any) map[string]any {
+func imageBuildSpecOf(spec map[string]any, annotations map[string]string) map[string]any {
 	source, _, _ := unstructured.NestedMap(spec, "source")
 	git, _, _ := unstructured.NestedMap(source, "git")
 	cloneSecret, _, _ := unstructured.NestedMap(git, "cloneSecret")
@@ -153,6 +155,9 @@ func imageBuildSpecOf(spec map[string]any) map[string]any {
 	}
 	if len(webhookSecret) > 0 {
 		projected["onPush"] = map[string]any{"webhookSecretRef": pickFields(webhookSecret, "name", "key")}
+	}
+	if webhook := webhookconfig.GitWebhookFromAnnotations(annotations); webhook != nil {
+		projected["gitWebhook"] = webhook
 	}
 	return projected
 }
@@ -251,6 +256,15 @@ func (s State) Apply(obj any) error {
 	case *unstructured.Unstructured:
 		var desired imageBuildState
 		if err = json.Unmarshal([]byte(s.json), &desired); err == nil {
+			webhook, _ := desired.Spec["gitWebhook"].(map[string]any)
+			delete(desired.Spec, "gitWebhook")
+			var gitWebhook *imagebuildapi.GitWebhook
+			if webhook != nil {
+				gitWebhook = &imagebuildapi.GitWebhook{}
+				gitWebhook.SecretName, _ = webhook["secretName"].(string)
+				gitWebhook.SecretKey, _ = webhook["secretKey"].(string)
+			}
+			o.SetAnnotations(webhookconfig.SetGitWebhookAnnotations(o.GetAnnotations(), gitWebhook))
 			o.Object["spec"] = desired.Spec
 		}
 	default:

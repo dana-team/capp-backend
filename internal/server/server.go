@@ -209,7 +209,7 @@ func newServer(
 	if cfg.Resources.Imagebuilds.Enabled {
 		webhookGroup := engine.Group("/api/v1/clusters/:cluster")
 		webhookGroup.Use(imagebuildWebhookMiddleware(clusterMgr, authorization))
-		imagebuildhandler.New(cfg.Resources.Imagebuilds.WebhookToken).RegisterWebhookRoute(webhookGroup)
+		imagebuildhandler.New().RegisterWebhookRoute(webhookGroup)
 	}
 	if cfg.Resources.Namespaces.Enabled {
 		if authorization != nil {

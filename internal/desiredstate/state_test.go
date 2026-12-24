@@ -87,6 +87,34 @@ func TestImageBuildStateKeepsIntentAndDropsOperatorState(t *testing.T) {
 	}
 }
 
+func TestApplyImageBuildWebhookReference(t *testing.T) {
+	build := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": consts.ImageBuildAPIGroup + "/" + consts.ImageBuildAPIVersion,
+		"kind":       consts.ImageBuildResourceKind,
+		"spec":       map[string]any{},
+	}}
+	build.SetAnnotations(map[string]string{
+		consts.ImageBuildGitWebhookSecretNameAnnotation: "hook",
+		consts.ImageBuildGitWebhookSecretKeyAnnotation:  "token",
+	})
+	desired := mustState(t, build)
+	target := build.DeepCopy()
+	target.SetAnnotations(map[string]string{"other": "keep", consts.ImageBuildGitWebhookSecretNameAnnotation: "changed"})
+	require.NoError(t, desired.Apply(target))
+	assert.Equal(t, "hook", target.GetAnnotations()[consts.ImageBuildGitWebhookSecretNameAnnotation])
+	assert.Equal(t, "token", target.GetAnnotations()[consts.ImageBuildGitWebhookSecretKeyAnnotation])
+	assert.Equal(t, "keep", target.GetAnnotations()["other"])
+	_, found, err := unstructured.NestedFieldNoCopy(target.Object, "spec", "gitWebhook")
+	require.NoError(t, err)
+	assert.False(t, found)
+	assert.Empty(t, Compare(KindImageBuild, desired, mustState(t, target)))
+
+	build.SetAnnotations(nil)
+	require.NoError(t, mustState(t, build).Apply(target))
+	assert.NotContains(t, target.GetAnnotations(), consts.ImageBuildGitWebhookSecretNameAnnotation)
+	assert.NotContains(t, target.GetAnnotations(), consts.ImageBuildGitWebhookSecretKeyAnnotation)
+}
+
 func mustState(t *testing.T, obj any) State {
 	t.Helper()
 	state, err := StateOf(obj)
