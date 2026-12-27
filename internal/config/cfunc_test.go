@@ -415,16 +415,18 @@ func TestValidate_Cfunc(t *testing.T) {
 	}
 }
 
-func validCfuncFunctionsConfig() CfuncFunctionsConfig {
-	return CfuncFunctionsConfig{
-		Enabled:                true,
-		Git:                    CfuncGitConfig{BaseURL: "https://git.example", Token: "s3cr3t-token", Username: "oauth2"},
-		MaxTriggers:            10,
-		MaxTimeoutSeconds:      300,
-		DefaultConcurrency:     5,
-		MaxConcurrency:         20,
-		MinCronIntervalSeconds: 60,
-	}
+// validCfuncFunctionsConfig starts from the loaded defaults, so a new setting
+// with a valid default needs no change here.
+func validCfuncFunctionsConfig(t *testing.T) CfuncFunctionsConfig {
+	t.Helper()
+	cfg, err := Load("")
+	require.NoError(t, err)
+	functions := cfg.Resources.Cfunc.Functions
+	functions.Enabled = true
+	functions.Git = CfuncGitConfig{BaseURL: "https://git.example", Token: "s3cr3t-token", Username: "oauth2"}
+	functions.DefaultConcurrency = 5
+	functions.MaxConcurrency = 20
+	return functions
 }
 
 func TestLoad_CfuncFunctionsDefaults(t *testing.T) {
@@ -517,7 +519,7 @@ func TestValidate_CfuncFunctions(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			cfunc := validCfuncConfig()
-			cfunc.Functions = validCfuncFunctionsConfig()
+			cfunc.Functions = validCfuncFunctionsConfig(t)
 			if tc.mutate != nil {
 				tc.mutate(&cfunc)
 			}

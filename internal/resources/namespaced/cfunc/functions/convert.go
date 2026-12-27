@@ -221,6 +221,9 @@ func validateHTTPTrigger(trigger FunctionTrigger, namespace, function string) er
 	if trigger.Schedule != "" {
 		return errors.New("schedule belongs to a cron trigger")
 	}
+	if trigger.Queue != nil {
+		return errors.New("queue belongs to a queue trigger")
+	}
 	if trigger.Path != "" && !strings.HasPrefix(trigger.Path, "/") {
 		return fmt.Errorf("path %q must start with a slash", trigger.Path)
 	}
@@ -245,6 +248,9 @@ func validateHTTPTrigger(trigger FunctionTrigger, namespace, function string) er
 func validateCronTrigger(trigger FunctionTrigger, minIntervalSeconds int) error {
 	if trigger.Path != "" || len(trigger.Methods) > 0 {
 		return errors.New("path and methods belong to an http trigger")
+	}
+	if trigger.Queue != nil {
+		return errors.New("queue belongs to a queue trigger")
 	}
 	if trigger.Schedule == "" {
 		return errors.New("schedule is required")

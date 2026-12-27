@@ -94,6 +94,7 @@ Here `C` is `/api/v1/clusters/:cluster` and `N` is `C/namespaces/:namespace`.
 | Capp revision rollback | editor |
 | Capp migration | editor at source **and** destination, even for copy-only or same-cluster requests |
 | Capp metrics APIs (`.../capps/:name/metrics[/:metric]`) | Denied, even for operators/editors; no Prometheus calls |
+| GET `C/cfunc/queuekinds` | viewer or editor in any namespace of the cluster, or operator; otherwise 404 |
 | cfunc function test call (`.../cfunc/functions/:name/test`) | editor |
 | Capp log stream (`.../capps/:name/logs`) | viewer or editor; pods are watched and logs read with the backend credential, refused outside the authorized namespace |
 | cfunc function logs (`.../cfunc/functions/:name/logs`) | viewer or editor; pod logs are read with the backend credential, refused outside the authorized namespace |

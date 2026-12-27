@@ -14,6 +14,7 @@
 //	DELETE /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name
 //	POST   /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/test
 //	GET    /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/logs
+//	GET    /api/v1/clusters/:cluster/cfunc/queuekinds
 //
 // A function always runs on Fission's pool manager, in a pool of its own
 // namespace. The backend clones the repository with the credential in its
@@ -42,6 +43,7 @@ type (
 	FunctionTestResponse   = api.FunctionTestResponse
 	FunctionLogsResponse   = api.FunctionLogsResponse
 	FunctionPodLog         = api.FunctionPodLog
+	QueueKindListResponse  = api.QueueKindListResponse
 )
 
 const (

@@ -311,6 +311,12 @@ resources:
   #     defaultConcurrency: 500           # pods one function may use at one time when a request names none (Fission's own default)
   #     maxConcurrency: 500               # highest concurrency a request may ask for
   #     minCronIntervalSeconds: 60        # shortest interval between two runs of a cron trigger
+  #     queue:                            # limits of queue triggers, on clusters that list cfuncQueueKinds
+  #       maxReplicas: 10                 # default and highest number of connector pods of one trigger; they share the namespace's quota
+  #       maxRetries: 10                  # highest maxRetries a request may ask for; at least 3, the default of a trigger
+  #       connectorResources:             # resources of each connector pod when a request names none
+  #         requests: {cpu: "50m", memory: "64Mi"}
+  #         limits:   {cpu: "200m", memory: "128Mi"}
   #
   # A cluster entry can name its Fission router with cfuncRouterURL. The
   # function test route calls it, and a function response then shows the full
@@ -318,6 +324,13 @@ resources:
   #   clusters:
   #     - name: prod
   #       cfuncRouterURL: "https://fn.example.com"
+  #
+  # cfuncQueueKinds lists the broker types functions on the cluster can have
+  # queue triggers for (kafka). List one only where KEDA and Fission's connector
+  # for it are installed. Empty by default:
+  #   clusters:
+  #     - name: prod
+  #       cfuncQueueKinds: [kafka]
 
   # Per-Capp metrics served at .../capps/{name}/metrics[/{metric}]. Callers
   # pick a metric by name and never send PromQL. Set either query or series

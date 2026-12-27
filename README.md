@@ -325,6 +325,7 @@ The full OpenAPI 3.1 spec is embedded in the binary and served at runtime:
 | `PUT` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/pools/:name` | ✓ | Update a pool |
 | `DELETE` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/pools/:name` | ✓ | Delete a pool; 409 while Functions in the namespace use it |
 | `GET` | `/api/v1/clusters/:cluster/cfunc/functions` | ✓ | List all cfunc functions across namespaces (function routes exist only when `resources.cfunc.functions.enabled`) |
+| `GET` | `/api/v1/clusters/:cluster/cfunc/queuekinds` | ✓ | List the broker types queue triggers can use on the cluster |
 | `GET` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions` | ✓ | List functions in a namespace |
 | `POST` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions` | ✓ | Create a function with its triggers from a git repository |
 | `GET` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name` | ✓ | Get a function with its triggers, deployed commit, build state and build log |
@@ -456,6 +457,7 @@ resources:
 clusters:
   - name: prod
     cfuncRouterURL: "https://fn.example.com"    # optional: the Fission router of this cluster
+    cfuncQueueKinds: []                         # broker types for queue triggers (kafka); needs KEDA and Fission's connector. Not accepted in requests yet
 ```
 
 ```bash

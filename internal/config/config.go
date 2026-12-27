@@ -295,6 +295,11 @@ type ClusterConfig struct {
 	// cfunc function test route calls it, and a function response shows the
 	// full URL of each http trigger with it. Empty turns both off.
 	CfuncRouterURL string `mapstructure:"cfuncRouterURL"`
+
+	// CfuncQueueKinds lists the broker types whose KEDA connector is
+	// installed on this cluster, for example ["kafka"]. Functions can have
+	// queue triggers of these types only. Default: none.
+	CfuncQueueKinds []string `mapstructure:"cfuncQueueKinds"`
 }
 
 // ResourceToggle is a simple feature flag for a resource handler.
@@ -434,6 +439,24 @@ type CfuncFunctionsConfig struct {
 	// MinCronIntervalSeconds is the shortest interval between two runs of a
 	// cron trigger. Default: 60.
 	MinCronIntervalSeconds int `mapstructure:"minCronIntervalSeconds"`
+
+	// Queue bounds the queue triggers of every cluster that enables a kind.
+	Queue CfuncQueueConfig `mapstructure:"queue"`
+}
+
+// CfuncQueueConfig bounds queue triggers. The connector pods of a trigger run
+// in the function's namespace and share its quota with the function's pods.
+type CfuncQueueConfig struct {
+	// MaxReplicas is the highest number of connector pods of one trigger, and
+	// the value of a trigger that names none. Default: 10.
+	MaxReplicas int `mapstructure:"maxReplicas"`
+
+	// MaxRetries is the highest maxRetries a request may ask for. Default: 10.
+	MaxRetries int `mapstructure:"maxRetries"`
+
+	// ConnectorResources are the resources of each connector pod of a trigger
+	// that names none.
+	ConnectorResources ResourceSize `mapstructure:"connectorResources"`
 }
 
 // CfuncGitConfig names the git server of function code and its credential.
@@ -939,6 +962,12 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("resources.cfunc.functions.defaultConcurrency", 500)
 	v.SetDefault("resources.cfunc.functions.maxConcurrency", 500)
 	v.SetDefault("resources.cfunc.functions.minCronIntervalSeconds", 60)
+	v.SetDefault("resources.cfunc.functions.queue.maxReplicas", 10)
+	v.SetDefault("resources.cfunc.functions.queue.maxRetries", 10)
+	v.SetDefault("resources.cfunc.functions.queue.connectorResources.requests.cpu", "50m")
+	v.SetDefault("resources.cfunc.functions.queue.connectorResources.requests.memory", "64Mi")
+	v.SetDefault("resources.cfunc.functions.queue.connectorResources.limits.cpu", "200m")
+	v.SetDefault("resources.cfunc.functions.queue.connectorResources.limits.memory", "128Mi")
 
 	// Capp t-shirt sizes
 	v.SetDefault("cappSizes.small.requests.cpu", "250m")

@@ -17,6 +17,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/config"
 	"github.com/dana-team/capp-backend/internal/middleware"
 	"github.com/dana-team/capp-backend/internal/testutil"
+	api "github.com/dana-team/capp-backend/pkg/api/cfunc"
 	fissionv1 "github.com/fission/fission/pkg/apis/core/v1"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -339,6 +340,20 @@ func TestCreate_Rejected(t *testing.T) {
 			mutate:     func(r *FunctionRequest) { r.Triggers[0].Schedule = "@hourly" },
 			wantStatus: http.StatusBadRequest,
 			errContain: "schedule belongs to a cron trigger",
+		},
+		{
+			name: "queue settings on an http trigger",
+			mutate: func(r *FunctionRequest) {
+				r.Triggers[0].Queue = &api.QueueTrigger{Kind: api.QueueKindKafka, Topic: "orders"}
+			},
+			wantStatus: http.StatusBadRequest,
+			errContain: "triggers[0]: queue belongs to a queue trigger",
+		},
+		{
+			name:       "empty queue settings on a cron trigger",
+			mutate:     func(r *FunctionRequest) { r.Triggers[1].Queue = &api.QueueTrigger{} },
+			wantStatus: http.StatusBadRequest,
+			errContain: "triggers[1]: queue belongs to a queue trigger",
 		},
 		{
 			name: "secret with another mount path",

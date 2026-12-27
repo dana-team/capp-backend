@@ -88,6 +88,10 @@ data:
         {{- if $cluster.cfuncRouterURL }}
         cfuncRouterURL: {{ $cluster.cfuncRouterURL | quote }}
         {{- end }}
+        {{- with $cluster.cfuncQueueKinds }}
+        cfuncQueueKinds:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         credential:
           {{- if $cluster.credential.kubeconfigPath }}
           kubeconfigPath: {{ $cluster.credential.kubeconfigPath | quote }}
@@ -206,6 +210,15 @@ data:
           defaultConcurrency: {{ .defaultConcurrency | default 500 }}
           maxConcurrency: {{ .maxConcurrency | default 500 }}
           minCronIntervalSeconds: {{ .minCronIntervalSeconds | default 60 }}
+          {{- with .queue }}
+          queue:
+            maxReplicas: {{ .maxReplicas | default 10 }}
+            maxRetries: {{ .maxRetries | default 10 }}
+            {{- with .connectorResources }}
+            connectorResources:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+          {{- end }}
         {{- end }}
         {{- end }}
       {{- end }}

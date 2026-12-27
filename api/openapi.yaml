@@ -800,7 +800,8 @@ components:
           example: api
         type:
           type: string
-          enum: [http, cron]
+          enum: [http, cron, queue]
+          description: queue is defined but not accepted yet; a request with it answers 400.
         path:
           type: string
           description: http only. URL path below the prefix /<namespace>/<function>, which the backend adds because the Fission router has one URL space for the whole cluster. Empty serves the prefix itself. It can hold {variables}.
@@ -815,6 +816,8 @@ components:
           type: string
           description: cron only. Five fields, six with seconds first, or a descriptor such as "@hourly" or "@every 5m". It must not run more often than resources.cfunc.functions.minCronIntervalSeconds (60 by default). Fission calls the function with POST on its root path.
           example: "0 2 * * *"
+        queue:
+          $ref: '#/components/schemas/CfuncQueueTrigger'
         fullPath:
           type: string
           readOnly: true
@@ -832,6 +835,85 @@ components:
           type: string
           readOnly: true
           description: Explains status when the trigger is not ready.
+
+    CfuncQueueTrigger:
+      type: object
+      description: queue only. Calls the function for each message of a topic. The block named after kind holds the settings only that broker has.
+      required: [kind, topic]
+      properties:
+        kind:
+          type: string
+          enum: [kafka]
+          description: Broker type, one of GET /api/v1/clusters/{cluster}/cfunc/queuekinds.
+        topic:
+          type: string
+          description: Topic the messages are read from.
+          example: orders
+        errorTopic:
+          type: string
+          description: Topic that receives a message the function failed on every try. Without it such a message is dropped and only written to the connector's log.
+          example: orders-dlq
+        responseTopic:
+          type: string
+          description: Topic that receives the function's response.
+        contentType:
+          type: string
+          default: application/json
+          description: Content-Type of the call.
+        maxRetries:
+          type: integer
+          minimum: 0
+          default: 3
+          description: How many times a failed message is tried again, with no wait in between. The messages behind it in its partition wait. At most resources.cfunc.functions.queue.maxRetries (10).
+        secret:
+          type: string
+          description: Credentials Secret in the function's namespace. Without it the connection has no login and no TLS.
+          example: kafka-creds
+        minReplicas:
+          type: integer
+          minimum: 0
+          default: 1
+          description: Lowest number of connector pods. 0 lets the connector scale to zero.
+        maxReplicas:
+          type: integer
+          minimum: 1
+          description: Highest number of connector pods. Defaults to resources.cfunc.functions.queue.maxReplicas (10), which is also the highest value. A Kafka connector never has more pods than the topic has partitions.
+        pollingIntervalSeconds:
+          type: integer
+          default: 30
+          description: How often the backlog is measured.
+        cooldownPeriodSeconds:
+          type: integer
+          default: 300
+          description: How long the topic must be idle before the connector scales to zero.
+        resources:
+          $ref: '#/components/schemas/ResourceSpec'
+        kafka:
+          $ref: '#/components/schemas/CfuncKafkaQueue'
+
+    CfuncKafkaQueue:
+      type: object
+      description: Kafka settings of a queue trigger. Set exactly when kind is kafka.
+      required: [bootstrapServers]
+      properties:
+        bootstrapServers:
+          type: array
+          items:
+            type: string
+          description: Broker addresses, each as host:port.
+          example: ["kafka-1.example:9092", "kafka-2.example:9092"]
+        consumerGroup:
+          type: string
+          description: Group that remembers which messages were read. Defaults to <cluster>.<namespace>.<function>.<trigger>.
+        offsetResetPolicy:
+          type: string
+          enum: [earliest, latest]
+          default: earliest
+          description: Where a group with no saved position starts.
+        lagThreshold:
+          type: integer
+          default: 10
+          description: Waiting messages per connector pod that the connector is scaled for.
 
     CfuncFunctionAdvanced:
       type: object
@@ -3542,6 +3624,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        "503":
+          $ref: '#/components/responses/PolicyUnavailable'
+
+  /api/v1/clusters/{cluster}/cfunc/queuekinds:
+    get:
+      tags: [cfunc]
+      summary: List the broker types queue triggers can use on a cluster
+      description: |
+        Returns the cluster's cfuncQueueKinds. An empty list means that
+        functions on the cluster cannot have queue triggers. In backend-policy
+        mode a caller with no role on the cluster gets 404 CLUSTER_NOT_FOUND.
+        Exists only when resources.cfunc.functions.enabled is true.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+      responses:
+        "200":
+          description: Broker types.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CfuncNameListResponse'
+              example:
+                items: [kafka]
+                total: 1
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "404":
+          $ref: '#/components/responses/NotFound'
         "503":
           $ref: '#/components/responses/PolicyUnavailable'
 

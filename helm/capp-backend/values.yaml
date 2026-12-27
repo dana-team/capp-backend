@@ -130,6 +130,10 @@ config:
         operatorGroups: []
       # allowedNamespaces limits users and operators in both modes; [] adds no restriction.
       allowedNamespaces: []
+      # cfuncQueueKinds lists the broker types functions on this cluster can
+      # have queue triggers for: kafka, or none. List one only where KEDA and
+      # Fission's connector for it are installed.
+      cfuncQueueKinds: []
 
   resources:
     namespaces:
@@ -329,6 +333,20 @@ config:
         maxConcurrency: 500
         # Shortest interval between two runs of a cron trigger.
         minCronIntervalSeconds: 60
+        # Limits of queue triggers, on clusters that list cfuncQueueKinds.
+        queue:
+          # Connector pods of one trigger: the value written when a request
+          # names none, and the highest a request may ask for. They share the
+          # namespace's quota with the function's own pods. KEDA never starts
+          # more of them than the topic has partitions.
+          maxReplicas: 10
+          # Highest maxRetries a request may ask for; at least 3, which is the
+          # value of a trigger that names none.
+          maxRetries: 10
+          # Resources of each connector pod when a request names none.
+          connectorResources:
+            requests: {cpu: "50m", memory: "64Mi"}
+            limits: {cpu: "200m", memory: "128Mi"}
 
   # Desired state — record the desired state of Capps, ConfigMaps, Secrets and
   # namespaces in MongoDB and report drift when they are read. Disabled by

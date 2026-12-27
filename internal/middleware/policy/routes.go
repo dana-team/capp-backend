@@ -78,7 +78,7 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 		declarations = append(declarations, declaration{method: http.MethodPost, path: path, rule: Rule{Category: Public}})
 	}
 	declarations = append(declarations, declaration{method: http.MethodGet, path: "/api/v1/auth/whoami", rule: Rule{Category: Authenticated}})
-	for _, path := range []string{"/api/v1/clusters", clusterPath, namespaceCollectionPath} {
+	for _, path := range []string{"/api/v1/clusters", clusterPath, namespaceCollectionPath, clusterPath + "/cfunc/queuekinds"} {
 		declarations = append(declarations, declaration{method: http.MethodGet, path: path, rule: Rule{Category: Discovery, AllowedRoles: read.AllowedRoles}})
 	}
 	declarations = append(declarations,

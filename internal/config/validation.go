@@ -9,11 +9,13 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/dana-team/capp-backend/internal/authorization"
 	"github.com/dana-team/capp-backend/internal/desiredstate"
+	"github.com/dana-team/capp-backend/pkg/api/cfunc"
 	"github.com/go-ldap/ldap/v3"
 	"github.com/golang-jwt/jwt/v5"
 	imagename "github.com/google/go-containerregistry/pkg/name"
@@ -60,6 +62,7 @@ func Validate(cfg *Config) error {
 		errs = append(errs, fmt.Errorf("resources.capps.maxLogStreams must be 1 or greater, got %d", cfg.Resources.Capps.MaxLogStreams))
 	}
 	errs = append(errs, validateCfuncRouterURLs(cfg.Clusters)...)
+	errs = append(errs, validateCfuncQueueKinds(cfg.Clusters)...)
 
 	if cfg.Metrics.Enabled {
 		if err := ValidateMetricsPath(cfg.Metrics.Path); err != nil {
@@ -786,6 +789,37 @@ func validateCfuncFunctions(f *CfuncFunctionsConfig) []error {
 			prefix, f.DefaultConcurrency, f.MaxConcurrency))
 	}
 
+	return append(errs, validateCfuncQueue(prefix+".queue", &f.Queue)...)
+}
+
+func validateCfuncQueue(prefix string, q *CfuncQueueConfig) []error {
+	var errs []error
+	if q.MaxReplicas < 1 {
+		errs = append(errs, fmt.Errorf("%s.maxReplicas must be 1 or greater, got %d", prefix, q.MaxReplicas))
+	}
+	// A lower cap would refuse a trigger that names no maxRetries.
+	if q.MaxRetries < cfunc.DefaultQueueMaxRetries {
+		errs = append(errs, fmt.Errorf("%s.maxRetries must be %d or greater, which is the default of a trigger, got %d",
+			prefix, cfunc.DefaultQueueMaxRetries, q.MaxRetries))
+	}
+	if _, err := sizeValues(q.ConnectorResources); err != nil {
+		errs = append(errs, fmt.Errorf("%s.connectorResources: %w", prefix, err))
+	}
+	return errs
+}
+
+// validateCfuncQueueKinds checks the broker types each cluster enables.
+func validateCfuncQueueKinds(clusters []ClusterConfig) []error {
+	var errs []error
+	known := cfunc.QueueKinds()
+	for i, c := range clusters {
+		for _, kind := range c.CfuncQueueKinds {
+			if !slices.Contains(known, kind) {
+				errs = append(errs, fmt.Errorf("config: clusters[%d] (%q): cfuncQueueKinds: unknown kind %q; use %s",
+					i, c.Name, kind, strings.Join(known, ", ")))
+			}
+		}
+	}
 	return errs
 }
 

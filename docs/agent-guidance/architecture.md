@@ -75,6 +75,7 @@ GET    /api/v1/clusters/:cluster/cfunc/pools           (auth + cluster) — list
 
 # cfuncfunctions handler — routes exist only when resources.cfunc.functions.enabled (default false)
 GET    /api/v1/clusters/:cluster/cfunc/functions       (auth + cluster) — list cfunc functions across namespaces
+GET    /api/v1/clusters/:cluster/cfunc/queuekinds      (auth + cluster) — broker types queue triggers can use on the cluster (clusters[].cfuncQueueKinds); 404 for a caller with no role on it in backend-policy mode
        /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions[/:name]   (CRUD) — one object = Fission Function + Package + triggers
 POST   /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/test  (auth + cluster) — one call through an http trigger to clusters[].cfuncRouterURL; 501 without it
 GET    /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/logs  (auth + cluster) — tail of the pods that serve the function now; viewer or editor in backend-policy mode
