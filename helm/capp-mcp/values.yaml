@@ -21,6 +21,11 @@ backend:
 # ── Public URL ───────────────────────────────────────────────────────────────
 # The external https base URL of this server, the issuer of the OAuth login
 # below. Empty means https://<route.hostname> when the route is enabled.
+# When set and oauth.enabled is true, capp-mcp also serves GET /plugin.zip:
+# the RCS Claude plugin, pointing at this URL, for a user to download and
+# upload in Claude Desktop (Customize → Plugins → Add plugin → Upload plugin).
+# Without the OAuth login the route stays off, because the plugin has no other
+# way to sign in.
 publicURL: ""
 
 # ── OAuth login for Claude Desktop ───────────────────────────────────────────

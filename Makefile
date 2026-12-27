@@ -77,6 +77,12 @@ build-capp-mcp: fmt vet ## Build the capp-mcp binary
 run: fmt vet ## Run the server locally using the default config file
 	go run -tags=$(SERVER_GO_TAGS) ./cmd/server/... --config=config/config.yaml
 
+.PHONY: build-plugin
+build-plugin: ## Write the RCS Claude plugin zip for PUBLIC_URL (capp-mcp's external URL) to dist/rcs-plugin.zip
+	@test -n "$(PUBLIC_URL)" || (echo "usage: make build-plugin PUBLIC_URL=https://capp-mcp.example.com" && exit 1)
+	@mkdir -p dist
+	go run ./cmd/mcp/... --write-plugin=dist/rcs-plugin.zip --public-url=$(PUBLIC_URL)
+
 .PHONY: run-capp-mcp
 run-capp-mcp: fmt vet ## Run capp-mcp locally against a local capp-backend on :8080
 	go run ./cmd/mcp/... --backend-url=http://localhost:8080
