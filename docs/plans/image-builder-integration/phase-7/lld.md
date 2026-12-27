@@ -17,8 +17,8 @@ Both surfaces use one ImageBuild DTO and the Phase 6 API. This keeps resource in
 #### Shared API client and resource model contract
 
 - List/create use `/api/v1/clusters/{cluster}/namespaces/{namespace}/imagebuilds`; get/PUT/delete append `/{name}`; rebuild requests POST to `/{name}/rebuild`.
-- Create and PUT send `name` and durable `spec` using Phase 6 fields and enum values: `source`, `buildFile`, `output`, and optional `rebuild` and `onPush` trigger configuration. OnPush configuration requires `rebuild.mode` to be `OnPush` together with `onPush`; this durable mode is not a rebuild request. The output image is an untagged repository, and Secret fields are names only. PUT is full replacement; omitted optional intent is cleared. Rebuild requests and their tags are a separate action and are never included in create or PUT intent.
-- `onPush` is a distinct trigger mode. It is mutually exclusive with annotation-based rebuild requests for one ImageBuild. OnPush builds pin both the BuildRun source revision and output tag to the pushed commit SHA; the clients preserve this configuration and describe its behavior without changing it.
+- Create and PUT send `name` and durable `spec` using Phase 6 fields and enum values: `source`, `buildFile`, `output`, and optional `rebuild`, `onPush`, and `gitWebhook` trigger configuration. `gitWebhook` contains a namespace Secret name and key; clients never send Secret values. OnPush configuration requires `rebuild.mode` to be `OnPush` together with `onPush`; this durable mode is not a rebuild request. `gitWebhook` cannot be combined with `onPush`. The output image is an untagged repository. PUT is full replacement; omitted optional intent is cleared. Rebuild requests and their tags are a separate action and are never included in create or PUT intent.
+- `onPush` is a distinct trigger mode, mutually exclusive with annotation-based rebuild requests and `gitWebhook` for one ImageBuild. OnPush builds pin both the BuildRun source revision and output tag to the pushed commit SHA; clients preserve this configuration and describe its behavior without changing it.
 - Responses retain `name`, `namespace`, non-sensitive `spec`, optional read-only `status`, and returned list/drift/warning fields. Operator status is never sent back as intent.
 - Rebuild is a separate action requiring a valid `tag`; the backend writes it to the Phase 5 single-slot rebuild-request annotation. A different pending tag or a full operator queue is an error that can be retried. A successful response indicates request acceptance only, not build start or completion.
 - Requests use the caller's existing authenticated backend client. Clients do not access Kubernetes, registries, or Secret data.
@@ -59,7 +59,7 @@ Expose the same lifecycle capabilities as MCP tools, using the authenticated bac
 #### MCP ImageBuild tools acceptance cases
 
 - Each tool uses its supplied target and maps to the corresponding backend operation; authorization, validation, conflict, not-found, and transport failures are tool errors.
-- Create/update match CLI serialization and replacement behavior. Rebuild output indicates acceptance; later reads provide operator observations.
+- Create/update match CLI serialization and replacement behavior, including the `gitWebhook` reference. Rebuild output indicates acceptance; later reads provide operator observations.
 
 ### Aligned observations
 

@@ -15,7 +15,7 @@ Provide a namespaced ImageBuild backend resource independent of any Capp. The AP
 #### ImageBuild API resource contract
 
 - The route supplies the cluster and namespace for the ImageBuild; callers do not provide a Capp reference in the payload, and the backend does not derive placement from a Capp.
-- Build intent supports the operator's source/build modes, an untagged output repository, source and registry credential Secret references, and supported webhook configuration. Output and request tags follow [Phase 5 output tag selection](../phase-5/lld.md#output-tag-selection). Secret references are names only and are never expanded or returned as Secret data.
+- Build intent supports the operator's source/build modes, an untagged output repository, source and registry credential Secret references, the operator's `onPush` configuration, and an optional Capp `gitWebhook` Secret reference (`secretName` and `secretKey`). `gitWebhook` and `onPush` cannot be configured together. Output and request tags follow [Phase 5 output tag selection](../phase-5/lld.md#output-tag-selection). Secret values are never returned as ImageBuild configuration.
 - A create or update rejects unsupported mode combinations, tagged or digest output references, missing required credential references, or a second active builder for the same configured output repository within the selected cluster before a Kubernetes write. Ownership is not coordinated across clusters in this phase. Multiple trigger tags within one ImageBuild may target the same tag; registry policy determines whether replacement succeeds.
 - The authorized rebuild action requires an output tag and writes that tag to the Phase 5 rebuild-request annotation. The backend reports request-write failures; it does not claim that an accepted request has started or completed a build.
 - PUT is full replacement for durable ImageBuild intent; omitted optional fields are cleared according to the API's existing JSON semantics.
@@ -61,7 +61,7 @@ Provide a Capp-owned endpoint scoped to one ImageBuild:
 
 `POST /api/v1/clusters/{cluster}/namespaces/{namespace}/imagebuilds/{name}/git-webhook`
 
-The endpoint accepts a Capp-defined JSON payload with a required `tag` field. The URL identifies the target cluster, namespace, and ImageBuild, so the handler does not discover ImageBuilds. It authenticates the delivery, validates the supplied output tag, and writes it unchanged as the value of the Phase 5 single-slot rebuild-request annotation using a resource-version-aware update. The event does not select the source revision; the operator captures the ImageBuild's configured source and build inputs and publishes that configured source under the supplied tag. The existing Image Builder Operator provider webhook handler remains unchanged and independent.
+The endpoint accepts a Capp-defined JSON payload with a required `tag` field. The URL identifies the target cluster, namespace, and ImageBuild, so the handler does not discover ImageBuilds. It authenticates the delivery using the `gitWebhook` reference on that ImageBuild, validates the supplied output tag, and writes it unchanged as the value of the Phase 5 single-slot rebuild-request annotation using a resource-version-aware update. The event does not select the source revision; the operator captures the ImageBuild's configured source and build inputs and publishes that configured source under the supplied tag. The existing Image Builder Operator provider webhook handler remains unchanged and independent.
 
 Payload schema:
 
@@ -69,19 +69,19 @@ Payload schema:
 {"tag":"release-1"}
 ```
 
-`tag` is required, must be a string containing a valid container image tag, and is used unchanged. Unknown fields are ignored. The authentication token is sent separately in `X-Gitlab-Token`, never in the body.
+`tag` is required, must be a string containing a valid container image tag, and is used unchanged. Unknown fields are ignored. The token value is stored in a Kubernetes Secret in the ImageBuild namespace and sent separately in `X-Gitlab-Token`, never in the body.
 
 #### Git webhook ingress contract
 
 - Reject malformed JSON, a missing `tag`, a non-string or invalid tag, and authentication failures. Validate the supplied tag against container image tag rules and use it unchanged; do not derive, rewrite, or normalize it.
-- Authenticate deliveries with a Capp-backend webhook token stored in Capp-backend's own secret configuration. This secret is independent of the ImageBuild's `onPush.webhookSecretRef`, which belongs to the existing Image Builder Operator provider webhook path and remains unchanged. GitLab is the initial provider and sends the configured token in `X-Gitlab-Token`; never include the token in the request body or responses, or log its value.
+- Configure an optional `gitWebhook` reference with both `secretName` and `secretKey`. The handler reads that key from the Secret in the target ImageBuild's namespace for each delivery. GitLab sends the token in `X-Gitlab-Token`; never include it in the request body, responses, or logs. The operator's separate `onPush.webhookSecretRef` remains unchanged.
 - GitLab is the initial delivery provider and sends the configured authentication token in `X-Gitlab-Token`. Supporting another provider requires documenting its token-header mapping; the JSON payload schema remains `{ "tag": "..." }` and does not change ImageBuild configuration or the operator's provider webhook secret.
 - The annotation carries only the caller-supplied tag. Git push `ref`, branch, tag name, and commit SHA do not determine the output tag.
 - Write the tag to `build.dana.io/rebuild-request` with a resource-version-aware update; do not overwrite a different pending tag. If the slot is occupied or the operator queue is full, return a retryable response. If the same tag is already in the annotation, treat it as already accepted.
 - A successful response means the tag is durably recorded in the target ImageBuild's request annotation, not that a build started or completed.
 - The operator processes the request using the ImageBuild's configured revision and inputs captured when it accepts the annotation. The supplied tag selects the output tag only; it does not change the configured source revision. A sender may reuse a tag, and registry policy determines whether publishing replaces the image at that tag.
 - The tag-only annotation does not carry webhook delivery identity. Duplicate delivery while the same tag is pending is idempotent; a retry after the operator has consumed the annotation may request another build. Do not promise event deduplication beyond the pending annotation.
-- Use the backend's configured secret source to authenticate, then use its cluster client only to update the named ImageBuild's `build.dana.io/rebuild-request` annotation; do not search for other ImageBuilds or write operator status.
+- Resolve the configured Secret from the target namespace using the target cluster client, then update only the named ImageBuild's `build.dana.io/rebuild-request` annotation. The backend identity must have `get` access to the referenced Secret.
 - The existing provider HTTP webhook handler remains an independent trigger path and is not changed or routed through this annotation.
 - The webhook handler updates only the named ImageBuild's `build.dana.io/rebuild-request` annotation. User API operations continue to use caller authorization; webhook authentication does not grant general API access.
 - Never return or log Secret values.
@@ -127,8 +127,8 @@ Persist recoverable ImageBuild intent using the existing desired-state, rollback
 
 #### Desired-state recovery, rollback, and migration acceptance cases
 
-- Backup and rollback retain build configuration and safe references while omitting operator status, webhook trigger state, and rebuild-request annotations; restoration does not replay old triggers.
-- Moving a Capp to another cluster does not create or move an ImageBuild; the Capp continues consuming its configured registry reference. Explicit ImageBuild migration reports its own source-cluster constraint.
+- Backup and rollback retain build configuration and safe references, including the `gitWebhook` Secret name and key, while omitting operator status, webhook trigger state, and rebuild-request annotations; restoration does not replay old triggers or copy the Secret.
+- Moving a Capp to another cluster does not create or move an ImageBuild; the Capp continues consuming its configured registry reference. Explicit ImageBuild migration is rejected while `gitWebhook` is configured; remove the reference before migration and configure a destination-namespace Secret reference after migration.
 - Restoring after loss of the original ImageBuild permits a fresh operator observation without presenting the old attempt as current.
 - A failed desired-state recording leaves the requested ImageBuild operation intact and returns a warning.
 
@@ -147,7 +147,7 @@ Apply the existing resource authorization and cluster-client boundary to ImageBu
 
 - A denied create, get, update, or list operation returns the existing authorization result without leaking configuration or Secret data.
 - A permitted request uses the caller's namespace and cluster scope even when the backend manages multiple clusters.
-- Webhook requests authenticate with Capp-backend's configured webhook secret and can update trigger state only for the resource named in the route.
+- Webhook requests authenticate with the namespace Secret referenced by the named ImageBuild and can update trigger state only for the resource named in the route. The target cluster backend identity has permission to read that Secret.
 - Failure messages for credential and trust problems contain operator-safe reasons only.
 
 ## Assumptions
