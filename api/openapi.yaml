@@ -2064,6 +2064,13 @@ components:
           $ref: '#/components/schemas/RolloutStatusResponse'
         imageUpdate:
           $ref: '#/components/schemas/ImageUpdateStatusResponse'
+        defaultUrl:
+          type: string
+          format: uri
+          description: |
+            The default route Knative gives the Capp's Service. Present whether
+            or not routeSpec.hostname is set, and absent until Knative reports a URL.
+          example: http://my-app.my-ns.apps.example.com
 
     ImageUpdate:
       type: object

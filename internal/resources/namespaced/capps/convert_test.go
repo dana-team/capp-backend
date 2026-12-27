@@ -1257,3 +1257,28 @@ func TestToK8s_UpdateEnvFrom(t *testing.T) {
 		})
 	}
 }
+
+func TestFromK8s_DefaultURL(t *testing.T) {
+	t.Run("empty until Knative reports a URL", func(t *testing.T) {
+		assert.Empty(t, FromK8s(minimalCapp(), config.CappSizes{}).Status.DefaultURL)
+	})
+
+	t.Run("returned without a hostname", func(t *testing.T) {
+		capp := minimalCapp()
+		capp.Status.KnativeObjectStatus.URL = kapis.HTTP("web.team-a.apps.example.com") //nolint:staticcheck // SA1019: the field the default URL is read from
+
+		resp := FromK8s(capp, config.CappSizes{})
+		assert.Equal(t, "http://web.team-a.apps.example.com", resp.Status.DefaultURL)
+	})
+
+	t.Run("returned alongside a custom hostname", func(t *testing.T) {
+		capp := minimalCapp()
+		capp.Spec.RouteSpec.Hostname = "web.example.com"
+		capp.Status.KnativeObjectStatus.URL = kapis.HTTPS("web.team-a.apps.example.com") //nolint:staticcheck // SA1019: the field the default URL is read from
+
+		resp := FromK8s(capp, config.CappSizes{})
+		require.NotNil(t, resp.RouteSpec)
+		assert.Equal(t, "web.example.com", resp.RouteSpec.Hostname)
+		assert.Equal(t, "https://web.team-a.apps.example.com", resp.Status.DefaultURL)
+	})
+}

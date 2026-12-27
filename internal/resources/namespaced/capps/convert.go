@@ -555,6 +555,7 @@ func buildStatus(capp *cappv1alpha1.Capp) CappStatusResponse {
 		Conditions:  conditionsFromK8s(capp.Status.Conditions),
 		StateStatus: stateStatus,
 		Rollout:     rolloutStatusFromK8s(capp.Status.Rollout),
+		DefaultURL:  defaultURLFromK8s(capp),
 	}
 	if imageUpdate := capp.Status.ImageUpdate; imageUpdate != nil {
 		status.ImageUpdate = &ImageUpdateStatusResponse{
@@ -568,6 +569,18 @@ func buildStatus(capp *cappv1alpha1.Capp) CappStatusResponse {
 		}
 	}
 	return status
+}
+
+// defaultURLFromK8s returns the URL of the Capp's Knative Service, its default
+// route. The operator writes it only to status.knativeObjectStatus, an old
+// field that is being replaced by conditions. No condition carries the URL,
+// so it is read from there until the operator offers another field.
+func defaultURLFromK8s(capp *cappv1alpha1.Capp) string {
+	knativeURL := capp.Status.KnativeObjectStatus.URL //nolint:staticcheck // SA1019: the only field that holds the default URL
+	if knativeURL == nil {
+		return ""
+	}
+	return knativeURL.String()
 }
 
 func conditionsFromK8s(conditions []metav1.Condition) []ConditionResponse {

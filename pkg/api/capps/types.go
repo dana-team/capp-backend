@@ -304,6 +304,11 @@ type CappStatusResponse struct {
 
 	// ImageUpdate is the operator's registry observation for a tracked image.
 	ImageUpdate *ImageUpdateStatusResponse `json:"imageUpdate,omitempty"`
+
+	// DefaultURL is the default route Knative gives every Capp's Service
+	// (for example http://my-app.my-ns.apps.example.com). It is set whether
+	// or not routeSpec.hostname is, and empty until Knative reports a URL.
+	DefaultURL string `json:"defaultUrl,omitempty"`
 }
 
 // ImageUpdateStatusResponse is the non-sensitive image-tracking observation.
