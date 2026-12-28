@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/dana-team/capp-backend/internal/apierrors"
 	"github.com/dana-team/capp-backend/internal/auth"
@@ -49,7 +50,11 @@ type authModeResponse struct {
 // registerAuthRoutes mounts the auth endpoints onto the provided group.
 // These endpoints do not require the Auth middleware — they ARE the
 // authentication entry points.
-func registerAuthRoutes(rg *gin.RouterGroup, mgr auth.AuthManager, mode string) {
+//
+// extraRedirects are the exact callback URLs, besides a localhost one, that a
+// caller may name in the OpenShift authorize and callback routes
+// (auth.openshift.additionalRedirectUris).
+func registerAuthRoutes(rg *gin.RouterGroup, mgr auth.AuthManager, mode string, extraRedirects []string) {
 	rg.GET("/mode", func(c *gin.Context) {
 		c.JSON(200, authModeResponse{Mode: mode})
 	})
@@ -57,8 +62,8 @@ func registerAuthRoutes(rg *gin.RouterGroup, mgr auth.AuthManager, mode string) 
 	rg.POST("/refresh", refreshHandler(mgr, mode))
 
 	if mode == config.AuthModeOpenShift {
-		rg.GET("/openshift/authorize", openshiftAuthorizeHandler(mgr))
-		rg.POST("/openshift/callback", openshiftCallbackHandler(mgr))
+		rg.GET("/openshift/authorize", openshiftAuthorizeHandler(mgr, extraRedirects))
+		rg.POST("/openshift/callback", openshiftCallbackHandler(mgr, extraRedirects))
 	}
 }
 
@@ -160,7 +165,7 @@ func refreshHandler(mgr auth.AuthManager, mode string) gin.HandlerFunc {
 // Returns the OAuth authorize URL for the frontend or CLI to redirect the browser to.
 // An optional ?redirect_uri= query param may be provided by the CLI; it must be a
 // localhost URI (validated here) so the browser callback lands on the CLI's local server.
-func openshiftAuthorizeHandler(mgr auth.AuthManager) gin.HandlerFunc {
+func openshiftAuthorizeHandler(mgr auth.AuthManager, extraRedirects []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		osMgr, ok := mgr.(auth.OAuthAuthorizer)
 		if !ok {
@@ -169,8 +174,8 @@ func openshiftAuthorizeHandler(mgr auth.AuthManager) gin.HandlerFunc {
 		}
 
 		redirectURI := c.Query("redirect_uri")
-		if redirectURI != "" && !isLocalhostURI(redirectURI) {
-			apierrors.Respond(c, apierrors.NewBadRequest("redirect_uri must be a localhost URI"))
+		if redirectURI != "" && !allowedRedirect(redirectURI, extraRedirects) {
+			apierrors.Respond(c, apierrors.NewBadRequest("redirect_uri must be a localhost URI or one of auth.openshift.additionalRedirectUris"))
 			return
 		}
 
@@ -188,7 +193,7 @@ func openshiftAuthorizeHandler(mgr auth.AuthManager) gin.HandlerFunc {
 // Exchanges an OAuth authorization code for tokens from the OpenShift OAuth server.
 // An optional redirectUri body field may be provided by the CLI; it must be a
 // localhost URI and must match the one used to build the authorize URL.
-func openshiftCallbackHandler(mgr auth.AuthManager) gin.HandlerFunc {
+func openshiftCallbackHandler(mgr auth.AuthManager, extraRedirects []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req openshiftCallbackRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -196,8 +201,8 @@ func openshiftCallbackHandler(mgr auth.AuthManager) gin.HandlerFunc {
 			return
 		}
 
-		if req.RedirectURI != "" && !isLocalhostURI(req.RedirectURI) {
-			apierrors.Respond(c, apierrors.NewBadRequest("redirectUri must be a localhost URI"))
+		if req.RedirectURI != "" && !allowedRedirect(req.RedirectURI, extraRedirects) {
+			apierrors.Respond(c, apierrors.NewBadRequest("redirectUri must be a localhost URI or one of auth.openshift.additionalRedirectUris"))
 			return
 		}
 
@@ -229,6 +234,12 @@ func openshiftCallbackHandler(mgr auth.AuthManager) gin.HandlerFunc {
 // isLocalhostURI reports whether s is a valid http://localhost (or 127.0.0.1/::1) URI.
 // Used to validate client-supplied redirect URIs so the backend cannot be used as a
 // generic OAuth code exchanger for arbitrary redirect targets.
+// allowedRedirect reports whether a caller may name s as the OAuth redirect:
+// a localhost URI (the CLI's local server) or an exact configured entry.
+func allowedRedirect(s string, extra []string) bool {
+	return isLocalhostURI(s) || slices.Contains(extra, s)
+}
+
 func isLocalhostURI(s string) bool {
 	u, err := url.Parse(s)
 	if err != nil {

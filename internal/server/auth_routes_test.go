@@ -186,7 +186,7 @@ func TestRegisterAuthRoutes(t *testing.T) {
 	for _, mode := range []string{config.AuthModeLDAP, config.AuthModeOpenShift} {
 		t.Run(mode, func(t *testing.T) {
 			router := gin.New()
-			registerAuthRoutes(router.Group("/api/v1/auth"), &testutil.MockAuthManager{}, mode)
+			registerAuthRoutes(router.Group("/api/v1/auth"), &testutil.MockAuthManager{}, mode, nil)
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/auth/mode", nil))
 			var got authModeResponse
@@ -267,5 +267,31 @@ func checkAuthError(t *testing.T, w *httptest.ResponseRecorder, want apierrors.A
 	got := envelope.Error
 	if got.Code != want.Code || got.Message != want.Message || got.Status != want.Status || len(got.Details) != 0 {
 		t.Errorf("response error = %+v, want %+v", got, want)
+	}
+}
+
+func TestOpenShiftRedirectAllowList(t *testing.T) {
+	extra := []string{"https://mcp.example.com/oauth/callback"}
+	for _, tt := range []struct {
+		uri  string
+		want bool
+	}{
+		{"http://localhost:18085/callback", true},
+		{"https://mcp.example.com/oauth/callback", true},
+		{"https://mcp.example.com/oauth/callback/", false},
+		{"https://evil.example.com/oauth/callback", false},
+	} {
+		if got := allowedRedirect(tt.uri, extra); got != tt.want {
+			t.Errorf("allowedRedirect(%q) = %t, want %t", tt.uri, got, tt.want)
+		}
+	}
+
+	router := gin.New()
+	registerAuthRoutes(router.Group("/api/v1/auth"), &testutil.MockAuthManager{}, config.AuthModeOpenShift, extra)
+	w := httptest.NewRecorder()
+	body := strings.NewReader(`{"code":"c","state":"s","redirectUri":"https://evil.example.com/oauth/callback"}`)
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/auth/openshift/callback", body))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("POST callback with foreign redirect = %d, want 400", w.Code)
 	}
 }

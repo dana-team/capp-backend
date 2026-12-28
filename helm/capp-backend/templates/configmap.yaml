@@ -38,6 +38,7 @@ data:
         clientId: {{ .Values.config.auth.openshift.clientId | quote }}
         clientSecret: ""
         redirectUri: {{ .Values.config.auth.openshift.redirectUri | quote }}
+        additionalRedirectUris: {{ toJson (.Values.config.auth.openshift.additionalRedirectUris | default list) }}
         scopes:
           {{- toYaml .Values.config.auth.openshift.scopes | nindent 10 }}
         tokenCacheTTLSeconds: {{ .Values.config.auth.openshift.tokenCacheTTLSeconds }}

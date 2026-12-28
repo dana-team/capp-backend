@@ -207,6 +207,7 @@ func validateAuth(auth *AuthConfig) []error {
 				"config: auth.openshift.redirectUri is required when auth.mode is 'openshift'",
 			))
 		}
+		errs = append(errs, validateAdditionalRedirectURIs(auth.OpenShift.AdditionalRedirectURIs)...)
 	}
 	if auth.Mode == AuthModeLDAP {
 		errs = append(errs, validateLDAP(&auth.LDAP)...)
@@ -991,6 +992,21 @@ func validatePassthroughReviewer(index int, credential CredentialConfig) []error
 		}
 		if inline.Insecure {
 			errs = append(errs, fmt.Errorf("%s.inline.insecure must be false for backend-policy passthrough", prefix))
+		}
+	}
+	return errs
+}
+
+// validateAdditionalRedirectURIs requires each auth.openshift.additionalRedirectUris
+// entry to be an absolute https URL: it is matched exactly and the OAuth code
+// is sent to it.
+func validateAdditionalRedirectURIs(uris []string) []error {
+	var errs []error
+	for _, uri := range uris {
+		if u, err := url.Parse(uri); err != nil || u.Scheme != "https" || u.Host == "" || u.Fragment != "" {
+			errs = append(errs, fmt.Errorf(
+				"config: auth.openshift.additionalRedirectUris entry %q must be an absolute https URL without a fragment", uri,
+			))
 		}
 	}
 	return errs

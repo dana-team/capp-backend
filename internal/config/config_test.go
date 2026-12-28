@@ -1217,3 +1217,35 @@ func TestValidatePassthroughReviewerTrust(t *testing.T) {
 		})
 	}
 }
+
+func TestValidate_OpenShift_AdditionalRedirectURIs(t *testing.T) {
+	tests := []struct {
+		uri     string
+		wantErr bool
+	}{
+		{"https://mcp.example.com/oauth/callback", false},
+		{"http://mcp.example.com/oauth/callback", true},
+		{"/oauth/callback", true},
+		{"https://mcp.example.com/cb#frag", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.uri, func(t *testing.T) {
+			cfg := passthroughConfig(ClusterConfig{
+				Name: "home",
+				Credential: CredentialConfig{
+					Inline: &InlineCredential{APIServer: "https://kubernetes.default.svc", Token: "sa-token"},
+				},
+			})
+			oscfg := validOpenShiftConfig()
+			oscfg.AdditionalRedirectURIs = []string{tt.uri}
+			cfg.Auth = AuthConfig{Mode: "openshift", OpenShift: oscfg}
+			err := Validate(cfg)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "auth.openshift.additionalRedirectUris")
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
