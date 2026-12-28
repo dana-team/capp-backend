@@ -1675,6 +1675,16 @@ components:
           type: string
           description: Storage capacity, e.g. "10Gi".
           example: "10Gi"
+        nfsVersion:
+          type: string
+          enum: ["3", "4", "4.1", "4.2"]
+          default: "4"
+          description: |
+            NFS protocol version used to mount the volume. Omitting it on
+            update keeps the current version of the volume with that name. It
+            takes effect when the volume is first created; changing it does not
+            remount an existing volume.
+          example: "4"
 
     SecretVolume:
       type: object

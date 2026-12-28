@@ -151,6 +151,21 @@ func TestCappOperatorWritesAreNotDrift(t *testing.T) {
 	assert.Empty(t, Compare(KindCapp, desired, mustState(t, live)))
 }
 
+func TestCappNFSVersionDrift(t *testing.T) {
+	capp := func(version string) *cappv1alpha1.Capp {
+		c := testCapp()
+		c.Spec.VolumesSpec.NFSVolumes = []cappv1alpha1.NFSVolume{{Name: "data", NFSVersion: version}}
+		return c
+	}
+	recorded := mustState(t, capp(""))
+	defaulted := capp("4")
+
+	assert.Empty(t, Compare(KindCapp, recorded, mustState(t, defaulted)))
+	assert.Equal(t, "4", defaulted.Spec.VolumesSpec.NFSVolumes[0].NFSVersion, "projecting must not change the object")
+	assert.Equal(t, []string{"/spec/volumesSpec/nfsVolumes/0/nfsVersion"},
+		paths(Compare(KindCapp, recorded, mustState(t, capp("3")))))
+}
+
 func TestCappUserChangesAreDrift(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(*cappv1alpha1.Capp)

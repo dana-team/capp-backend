@@ -5,6 +5,7 @@ package capps
 // is contained here — changing the K8s schema only requires updating this file.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -211,19 +212,9 @@ func ToK8s(req CappRequest, existing *cappv1alpha1.Capp, namespace string, sizes
 		}
 	}
 
-	// NFS volumes.
-	nfsVols := make([]cappv1alpha1.NFSVolume, 0, len(req.NFSVolumes))
-	for _, v := range req.NFSVolumes {
-		qty, err := resource.ParseQuantity(v.Capacity)
-		if err != nil {
-			return nil, fmt.Errorf("invalid NFS volume capacity %q: %w", v.Capacity, err)
-		}
-		nfsVols = append(nfsVols, cappv1alpha1.NFSVolume{
-			Name:     v.Name,
-			Server:   v.Server,
-			Path:     v.Path,
-			Capacity: corev1.ResourceList{corev1.ResourceStorage: qty},
-		})
+	nfsVols, err := nfsVolumesToK8s(req.NFSVolumes, existing)
+	if err != nil {
+		return nil, err
 	}
 	capp.Spec.VolumesSpec = cappv1alpha1.VolumesSpec{NFSVolumes: nfsVols}
 
@@ -537,10 +528,11 @@ func BareFromK8s(meta metav1.ObjectMeta, spec cappv1alpha1.CappSpec, sizes confi
 			capacity = q.String()
 		}
 		resp.NFSVolumes = append(resp.NFSVolumes, NFSVolume{
-			Name:     v.Name,
-			Server:   v.Server,
-			Path:     v.Path,
-			Capacity: capacity,
+			Name:       v.Name,
+			Server:     v.Server,
+			Path:       v.Path,
+			Capacity:   capacity,
+			NFSVersion: v.NFSVersion,
 		})
 	}
 
@@ -671,6 +663,32 @@ func filterAnnotations(in map[string]string) map[string]string {
 		return nil
 	}
 	return out
+}
+
+// nfsVolumesToK8s keeps the current version of a volume when the request omits
+// it, so clients that predate the field don't reset it.
+func nfsVolumesToK8s(volumes []NFSVolume, existing *cappv1alpha1.Capp) ([]cappv1alpha1.NFSVolume, error) {
+	currentVersions := map[string]string{}
+	if existing != nil {
+		for _, v := range existing.Spec.VolumesSpec.NFSVolumes {
+			currentVersions[v.Name] = v.NFSVersion
+		}
+	}
+	nfsVols := make([]cappv1alpha1.NFSVolume, 0, len(volumes))
+	for _, v := range volumes {
+		qty, err := resource.ParseQuantity(v.Capacity)
+		if err != nil {
+			return nil, fmt.Errorf("invalid NFS volume capacity %q: %w", v.Capacity, err)
+		}
+		nfsVols = append(nfsVols, cappv1alpha1.NFSVolume{
+			Name:       v.Name,
+			Server:     v.Server,
+			Path:       v.Path,
+			Capacity:   corev1.ResourceList{corev1.ResourceStorage: qty},
+			NFSVersion: cmp.Or(v.NFSVersion, currentVersions[v.Name]),
+		})
+	}
+	return nfsVols, nil
 }
 
 // imagePullSecretsToK8s validates Secret names and converts them to pod-spec

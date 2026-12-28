@@ -103,6 +103,9 @@ type NFSVolume struct {
 	Server   string `json:"server"   binding:"required"`
 	Path     string `json:"path"     binding:"required"`
 	Capacity string `json:"capacity" binding:"required"` // e.g. "10Gi"
+	// NFSVersion is the NFS protocol version: 3, 4, 4.1 or 4.2. Default: 4.
+	// Omitting it on update keeps the volume's current version.
+	NFSVersion string `json:"nfsVersion,omitempty"`
 }
 
 // ScaleSpec configures autoscaling for a Capp.
