@@ -42,6 +42,10 @@ func fullCappRequest() CappRequest {
 			{Name: "FROM_SECRET", ValueFrom: &EnvVarSource{SecretKeyRef: &KeySelector{Name: "s1", Key: "k1"}}},
 			{Name: "FROM_CM", ValueFrom: &EnvVarSource{ConfigMapKeyRef: &KeySelector{Name: "cm1", Key: "k2"}}},
 		},
+		EnvFrom: []EnvFromSource{
+			{ConfigMapRef: &EnvSourceRef{Name: "app-env"}},
+			{Prefix: "DB_", SecretRef: &EnvSourceRef{Name: "db-env"}},
+		},
 		VolumeMounts: []VolumeMount{{Name: "data", MountPath: "/data"}},
 		RouteSpec: &RouteSpec{
 			Hostname:            "app.example.com",
@@ -108,6 +112,9 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, req.LogSpec.PasswordSecret, capp.Spec.LogSpec.PasswordSecret, "LogSpec.PasswordSecret not written by ToK8s")
 		assert.Equal(t, req.LogSpec.PasswordKey, capp.Spec.LogSpec.PasswordKey, "LogSpec.PasswordKey not written by ToK8s")
 		assert.Len(t, c.Env, 3, "Env not written by ToK8s")
+		require.Len(t, c.EnvFrom, 2, "EnvFrom not written by ToK8s")
+		assert.Equal(t, "app-env", c.EnvFrom[0].ConfigMapRef.Name, "EnvFrom.ConfigMapRef not written by ToK8s")
+		assert.Equal(t, "db-env", c.EnvFrom[1].SecretRef.Name, "EnvFrom.SecretRef not written by ToK8s")
 		expectedMounts := len(req.VolumeMounts) + len(req.SecretVolumes) + len(req.ConfigMapVolumes)
 		assert.Len(t, c.VolumeMounts, expectedMounts, "VolumeMounts not written by ToK8s")
 		assert.NotEmpty(t, c.Resources.Requests, "CustomResources.Requests not written by ToK8s")
@@ -144,6 +151,7 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, "200m", resp.Resources.Limits.CPU, "Resources.Limits.CPU not read by FromK8s")
 		assert.Equal(t, "256Mi", resp.Resources.Limits.Memory, "Resources.Limits.Memory not read by FromK8s")
 		assert.Len(t, resp.Env, 3, "Env not read by FromK8s")
+		assert.Equal(t, req.EnvFrom, resp.EnvFrom, "EnvFrom not read by FromK8s")
 		expectedMounts := len(req.VolumeMounts) + len(req.SecretVolumes) + len(req.ConfigMapVolumes)
 		assert.Len(t, resp.VolumeMounts, expectedMounts, "VolumeMounts not read by FromK8s")
 		assert.Len(t, resp.NFSVolumes, 1, "NFSVolumes not read by FromK8s")

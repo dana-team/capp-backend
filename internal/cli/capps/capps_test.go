@@ -373,6 +373,7 @@ func TestUpdate_PreservesAllFields(t *testing.T) {
 			{Name: "app-cfg", ConfigMapName: "app-config", MountPath: "/etc/cfg"},
 		},
 		ImagePullSecrets: []string{"registry-creds"},
+		EnvFrom:          []apitypes.EnvFromSource{{ConfigMapRef: &apitypes.EnvSourceRef{Name: "app-env"}}},
 	}
 
 	var received apitypes.CappRequest
@@ -400,6 +401,7 @@ func TestUpdate_PreservesAllFields(t *testing.T) {
 	assert.Equal(t, existing.SecretVolumes, received.SecretVolumes)
 	assert.Equal(t, existing.ConfigMapVolumes, received.ConfigMapVolumes)
 	assert.Equal(t, existing.ImagePullSecrets, received.ImagePullSecrets)
+	assert.Equal(t, existing.EnvFrom, received.EnvFrom)
 	assert.Equal(t, existing.ContainerPort, received.ContainerPort)
 }
 

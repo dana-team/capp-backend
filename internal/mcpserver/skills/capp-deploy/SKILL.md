@@ -30,6 +30,8 @@ Ask the user for anything you cannot infer. Do not invent values.
 - **Environment**: plain values in `env`. Anything secret goes through a
   Secret: check it exists with `secret_list` and reference it with
   `valueFrom.secretKeyRef`. Never put a secret value in `env` directly.
+  To inject every key of a ConfigMap or Secret as variables, use `envFrom`
+  with `configMapRef.name` or `secretRef.name`.
   Config files can come from a ConfigMap (`configmap_list`,
   `configmap_create`) mounted with `configMapVolumes`.
 - **Private registry**: the pull Secret names go in `imagePullSecrets`.
@@ -52,12 +54,13 @@ then call `capp_create`.
 ## 4. Update an existing Capp
 
 `capp_update` replaces the whole spec: every list field you leave out (env,
-volumes, `imagePullSecrets` and the rest) is cleared. So:
+volumes, `imagePullSecrets` and the rest) is cleared, except `envFrom`, which
+is kept when left out and cleared by an empty list. So:
 
 1. `capp_get` the Capp.
 2. Build the update from that response: keep every field a create accepts
    (`name`, `image`, `containerName`, `containerPort`, `size`, `scaleSpec`,
-   `state`, `env`, `volumeMounts`, `routeSpec`, `logSpec`, `nfsVolumes`,
+   `state`, `env`, `envFrom`, `volumeMounts`, `routeSpec`, `logSpec`, `nfsVolumes`,
    `secretVolumes`, `configMapVolumes`, `imagePullSecrets`,
    `reloadOnBoundResourceChange`) and drop the read-only ones (`status`,
    `uid`, `createdAt`, `resourceVersion`, `labels`, `annotations`,

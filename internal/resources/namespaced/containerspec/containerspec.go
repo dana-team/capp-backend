@@ -10,6 +10,7 @@ import (
 	api "github.com/dana-team/capp-backend/pkg/api/common"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // EnvVarsToK8s converts API env vars to container env vars. Each variable
@@ -117,6 +118,82 @@ func envVarSourceFromK8s(src *corev1.EnvVarSource) *api.EnvVarSource {
 	}
 	if src.ConfigMapKeyRef != nil {
 		out.ConfigMapKeyRef = &api.KeySelector{Name: src.ConfigMapKeyRef.Name, Key: src.ConfigMapKeyRef.Key}
+	}
+	return out
+}
+
+// EnvFromToK8s converts API envFrom sources to container ones, in order. Each
+// source must set exactly one of configMapRef or secretRef. Whether the object
+// exists is not checked, matching env and volume references.
+//
+// The DTO has no "optional" flag, so a source that is already in existing
+// keeps the one set there; otherwise sending a response back would turn an
+// optional reference into a required one.
+func EnvFromToK8s(sources []api.EnvFromSource, existing []corev1.EnvFromSource) ([]corev1.EnvFromSource, error) {
+	var out []corev1.EnvFromSource
+	for i, s := range sources {
+		if (s.ConfigMapRef == nil) == (s.SecretRef == nil) {
+			return nil, fmt.Errorf("envFrom[%d]: must set exactly one of configMapRef or secretRef", i)
+		}
+		if s.Prefix != "" {
+			if errs := validation.IsRelaxedEnvVarName(s.Prefix); len(errs) > 0 {
+				return nil, fmt.Errorf("envFrom[%d]: invalid prefix %q: %s", i, s.Prefix, errs[0])
+			}
+		}
+		field, ref := "configMapRef", s.ConfigMapRef
+		if s.SecretRef != nil {
+			field, ref = "secretRef", s.SecretRef
+		}
+		if errs := validation.IsDNS1123Subdomain(ref.Name); len(errs) > 0 {
+			return nil, fmt.Errorf("envFrom[%d]: invalid %s name %q: %s", i, field, ref.Name, errs[0])
+		}
+
+		source := corev1.EnvFromSource{Prefix: s.Prefix}
+		object := corev1.LocalObjectReference{Name: ref.Name}
+		if s.SecretRef != nil {
+			source.SecretRef = &corev1.SecretEnvSource{LocalObjectReference: object}
+		} else {
+			source.ConfigMapRef = &corev1.ConfigMapEnvSource{LocalObjectReference: object}
+		}
+		out = append(out, keepOptional(source, existing))
+	}
+	return out, nil
+}
+
+// keepOptional returns the existing source that injects the same object with
+// the same prefix, or source when there is none.
+func keepOptional(source corev1.EnvFromSource, existing []corev1.EnvFromSource) corev1.EnvFromSource {
+	for _, e := range existing {
+		if e.Prefix != source.Prefix {
+			continue
+		}
+		if e.ConfigMapRef != nil && source.ConfigMapRef != nil && e.ConfigMapRef.Name == source.ConfigMapRef.Name {
+			return e
+		}
+		if e.SecretRef != nil && source.SecretRef != nil && e.SecretRef.Name == source.SecretRef.Name {
+			return e
+		}
+	}
+	return source
+}
+
+// EnvFromFromK8s converts K8s envFrom sources into DTO ones.
+func EnvFromFromK8s(sources []corev1.EnvFromSource) []api.EnvFromSource {
+	if len(sources) == 0 {
+		return nil
+	}
+	out := make([]api.EnvFromSource, 0, len(sources))
+	for _, s := range sources {
+		source := api.EnvFromSource{Prefix: s.Prefix}
+		switch {
+		case s.ConfigMapRef != nil:
+			source.ConfigMapRef = &api.EnvSourceRef{Name: s.ConfigMapRef.Name}
+		case s.SecretRef != nil:
+			source.SecretRef = &api.EnvSourceRef{Name: s.SecretRef.Name}
+		default:
+			continue
+		}
+		out = append(out, source)
 	}
 	return out
 }

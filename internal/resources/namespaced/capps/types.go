@@ -25,6 +25,8 @@ type (
 	EnvVarSource              = api.EnvVarSource
 	KeySelector               = api.KeySelector
 	EnvVar                    = api.EnvVar
+	EnvFromSource             = api.EnvFromSource
+	EnvSourceRef              = api.EnvSourceRef
 	VolumeMount               = api.VolumeMount
 	RouteSpec                 = api.RouteSpec
 	RolloutStage              = api.RolloutStage

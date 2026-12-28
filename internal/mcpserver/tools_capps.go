@@ -13,7 +13,7 @@ import (
 type CappToolSet struct{}
 
 // cappUpdateDescription is the capp_update tool description.
-const cappUpdateDescription = "Replace an existing Capp's spec. This is a full replacement of everything capp_get returns as editable fields, not a partial patch — fields you omit are cleared, not left as-is. The exception is routeSpec.rolloutStrategy: omitting it keeps the current strategy; use capp_rollout_strategy_remove to remove one. Call capp_get first and send back the full desired state."
+const cappUpdateDescription = "Replace an existing Capp's spec. This is a full replacement of everything capp_get returns as editable fields, not a partial patch — fields you omit are cleared, not left as-is. There are two exceptions. Omitting envFrom keeps the current sources; send an empty list to clear them. Omitting routeSpec.rolloutStrategy keeps the current strategy; use capp_rollout_strategy_remove to remove one. Call capp_get first and send back the full desired state."
 
 func (CappToolSet) Name() string { return "capps" }
 
