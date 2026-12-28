@@ -36,6 +36,20 @@ type EnvVar struct {
 	ValueFrom *EnvVarSource `json:"valueFrom,omitempty"`
 }
 
+// EnvFromSource injects every key of a ConfigMap or Secret as an environment
+// variable. Exactly one of ConfigMapRef or SecretRef must be set.
+type EnvFromSource struct {
+	// Prefix is put in front of every key. Optional.
+	Prefix       string        `json:"prefix,omitempty"`
+	ConfigMapRef *EnvSourceRef `json:"configMapRef,omitempty"`
+	SecretRef    *EnvSourceRef `json:"secretRef,omitempty"`
+}
+
+// EnvSourceRef names a ConfigMap or Secret in the same namespace.
+type EnvSourceRef struct {
+	Name string `json:"name" binding:"required"`
+}
+
 // SecretVolume mounts a Kubernetes Secret as a volume into the container.
 type SecretVolume struct {
 	Name       string `json:"name"       binding:"required"`

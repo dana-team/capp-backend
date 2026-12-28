@@ -158,3 +158,26 @@ func TestResourceSpecFromK8s(t *testing.T) {
 	assert.Equal(t, &api.ResourceQuantities{CPU: "100m"}, got.Requests)
 	assert.Equal(t, &api.ResourceQuantities{CPU: "1", Memory: "1Gi"}, got.Limits)
 }
+
+func TestEnvFromToK8s_Invalid(t *testing.T) {
+	ref := &api.EnvSourceRef{Name: "app-env"}
+	tests := []struct {
+		name        string
+		source      api.EnvFromSource
+		errContains string
+	}{
+		{"no reference", api.EnvFromSource{Prefix: "X_"}, "must set exactly one of configMapRef or secretRef"},
+		{"two references", api.EnvFromSource{ConfigMapRef: ref, SecretRef: ref}, "must set exactly one of configMapRef or secretRef"},
+		{"config map with no name", api.EnvFromSource{ConfigMapRef: &api.EnvSourceRef{}}, `invalid configMapRef name ""`},
+		{"invalid secret name", api.EnvFromSource{SecretRef: &api.EnvSourceRef{Name: "Not_Valid"}}, `invalid secretRef name "Not_Valid"`},
+		{"invalid prefix", api.EnvFromSource{Prefix: "A=", ConfigMapRef: ref}, `invalid prefix "A="`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := EnvFromToK8s([]api.EnvFromSource{{ConfigMapRef: ref}, tt.source}, nil)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "envFrom[1]: ")
+			assert.Contains(t, err.Error(), tt.errContains)
+		})
+	}
+}

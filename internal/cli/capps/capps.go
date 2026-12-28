@@ -176,6 +176,7 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 		containerName     string
 		containerPort     int32
 		envPairs          []string
+		envFrom           []string
 		cpuRequest        string
 		cpuLimit          string
 		memoryRequest     string
@@ -254,6 +255,9 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 
 				ReloadOnBoundResourceChange: reloadOnChange,
 			}
+			if err := applyEnvFromFlag(cmd, &req, envFrom); err != nil {
+				return err
+			}
 			applyScalingFlags(cmd, &req, scalingFlagValues{
 				metric: metric, state: cappState, minReplicas: minReplicas,
 				maxReplicas: maxReplicas, activationScale: activationScale,
@@ -303,6 +307,7 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 	cmd.Flags().StringVar(&containerName, "container-name", "", "container name")
 	addContainerPortFlag(cmd, &containerPort)
 	cmd.Flags().StringArrayVar(&envPairs, "env", nil, "environment variable KEY=VALUE (repeatable)")
+	addEnvFromFlag(cmd, &envFrom, "repeatable")
 	cmd.Flags().StringVar(&size, "size", "", fmt.Sprintf("Capp size available values: %s, %s, %s (mutually exclusive with custom resource flags)", apitypes.CappSizeSmall, apitypes.CappSizeMedium, apitypes.CappSizeLarge))
 	cmd.Flags().StringVar(&cpuRequest, "cpu-request", "", "custom CPU request (e.g. 250m)")
 	cmd.Flags().StringVar(&cpuLimit, "cpu-limit", "", "custom CPU limit (e.g. 500m)")
@@ -329,6 +334,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 		containerName     string
 		containerPort     int32
 		envPairs          []string
+		envFrom           []string
 		cpuRequest        string
 		cpuLimit          string
 		memoryRequest     string
@@ -394,6 +400,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 				ContainerPort:    current.ContainerPort,
 				Size:             current.Size,
 				Env:              current.Env,
+				EnvFrom:          current.EnvFrom,
 				VolumeMounts:     current.VolumeMounts,
 				RouteSpec:        current.RouteSpec,
 				LogSpec:          current.LogSpec,
@@ -418,7 +425,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 			})
 			if err := applyContainerFlags(cmd, &req, containerFlagValues{
 				containerName: containerName, containerPort: containerPort,
-				envPairs: envPairs, reloadOnChange: reloadOnChange,
+				envPairs: envPairs, envFrom: envFrom, reloadOnChange: reloadOnChange,
 			}); err != nil {
 				return err
 			}
@@ -459,6 +466,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 	cmd.Flags().StringVar(&containerName, "container-name", "", "container name")
 	addContainerPortFlag(cmd, &containerPort)
 	cmd.Flags().StringArrayVar(&envPairs, "env", nil, "environment variable KEY=VALUE (replaces all env vars)")
+	addEnvFromFlag(cmd, &envFrom, "replaces all sources; an empty value removes them")
 	cmd.Flags().StringVar(&size, "size", "", fmt.Sprintf("Capp size, available values: %s, %s, %s (mutually exclusive with custom resource flags)", apitypes.CappSizeSmall, apitypes.CappSizeMedium, apitypes.CappSizeLarge))
 	cmd.Flags().StringVar(&cpuRequest, "cpu-request", "", "custom CPU request (e.g. 250m)")
 	cmd.Flags().StringVar(&cpuLimit, "cpu-limit", "", "custom CPU limit (e.g. 500m)")
@@ -530,6 +538,7 @@ type containerFlagValues struct {
 	containerName  string
 	containerPort  int32
 	envPairs       []string
+	envFrom        []string
 	reloadOnChange bool
 }
 
@@ -550,7 +559,7 @@ func applyContainerFlags(cmd *cobra.Command, req *apitypes.CappRequest, values c
 		}
 		req.Env = envVars
 	}
-	return nil
+	return applyEnvFromFlag(cmd, req, values.envFrom)
 }
 
 type resourceFlagValues struct {
@@ -785,7 +794,7 @@ func addReloadOnChangeFlag(cmd *cobra.Command, v *bool) {
 
 // getBound handles `get capps --bound-to kind/name`.
 func (h *handler) getBound(cmd *cobra.Command, cluster, ns, boundTo string) error {
-	collection, name, err := parseBoundTo(boundTo)
+	collection, name, err := parseObjectRef("bound-to", boundTo)
 	if err != nil {
 		return err
 	}
@@ -813,20 +822,23 @@ func (h *handler) getBound(cmd *cobra.Command, cluster, ns, boundTo string) erro
 	return nil
 }
 
-// parseBoundTo splits "secret/<name>" or "configmap/<name>" into the API
-// collection path segment and the object name.
-func parseBoundTo(v string) (collection, name string, err error) {
+// secretsCollection is the API path segment of Secrets.
+const secretsCollection = "secrets"
+
+// parseObjectRef splits a flag value "secret/<name>" or "configmap/<name>"
+// into the API collection path segment and the object name.
+func parseObjectRef(flag, v string) (collection, name string, err error) {
 	kind, name, ok := strings.Cut(v, "/")
 	if !ok || name == "" || strings.Contains(name, "/") {
-		return "", "", fmt.Errorf("--bound-to must be secret/<name> or configmap/<name>, got %q", v)
+		return "", "", fmt.Errorf("--%s must be secret/<name> or configmap/<name>, got %q", flag, v)
 	}
 	switch strings.ToLower(kind) {
-	case "secret", "secrets":
-		return "secrets", name, nil
+	case "secret", secretsCollection:
+		return secretsCollection, name, nil
 	case "configmap", "configmaps", "cm":
 		return "configmaps", name, nil
 	}
-	return "", "", fmt.Errorf("--bound-to kind must be secret or configmap, got %q", kind)
+	return "", "", fmt.Errorf("--%s kind must be secret or configmap, got %q", flag, kind)
 }
 
 // buildCustomResources assembles a ResourceSpec from individual CLI flag values.

@@ -1,6 +1,7 @@
 package capps
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -1123,4 +1124,43 @@ func TestFromK8s_RolloutStatus(t *testing.T) {
 
 	capp.Status.Rollout = nil
 	assert.Nil(t, FromK8s(capp, minimalSizes()).Status.Rollout)
+}
+
+func TestToK8s_UpdateEnvFrom(t *testing.T) {
+	optional := true
+	current := []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{
+		LocalObjectReference: corev1.LocalObjectReference{Name: "app-env"}, Optional: &optional,
+	}}}
+	tests := []struct {
+		name string
+		body string
+		want []corev1.EnvFromSource
+	}{
+		{"omitted keeps the current sources", `{"name":"a"}`, current},
+		{"empty list clears them", `{"name":"a","envFrom":[]}`, nil},
+		{"a source sent back stays optional", `{"name":"a","envFrom":[{"configMapRef":{"name":"app-env"}}]}`, current},
+		{"a list replaces them", `{"name":"a","envFrom":[{"configMapRef":{"name":"other"}}]}`, []corev1.EnvFromSource{
+			{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "other"}}},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			existing := minimalCapp()
+			existing.Spec.ConfigurationSpec.Template.Spec.Containers[0].EnvFrom = current
+			var sent CappRequest
+			require.NoError(t, json.Unmarshal([]byte(tt.body), &sent))
+			req := minimalRequest()
+			req.EnvFrom = sent.EnvFrom
+
+			// A Go client must send what it holds, the empty list included.
+			body, err := json.Marshal(req)
+			require.NoError(t, err)
+			var received CappRequest
+			require.NoError(t, json.Unmarshal(body, &received))
+
+			capp, err := ToK8s(received, existing, "ns1", minimalSizes())
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, capp.Spec.ConfigurationSpec.Template.Spec.Containers[0].EnvFrom)
+		})
+	}
 }

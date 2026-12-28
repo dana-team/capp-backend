@@ -30,6 +30,8 @@ type (
 	EnvVarSource       = common.EnvVarSource
 	KeySelector        = common.KeySelector
 	EnvVar             = common.EnvVar
+	EnvFromSource      = common.EnvFromSource
+	EnvSourceRef       = common.EnvSourceRef
 	SecretVolume       = common.SecretVolume
 	ConfigMapVolume    = common.ConfigMapVolume
 	Warning            = common.Warning
@@ -166,6 +168,13 @@ type CappRequest struct {
 	// Env is the list of environment variables.
 	Env []EnvVar `json:"env,omitempty"`
 
+	// EnvFrom injects every key of the named ConfigMaps and Secrets as
+	// environment variables. When a key appears more than once the last source
+	// wins, and Env wins over all of them. Omitting it on update keeps the
+	// current sources, so clients that predate the field do not drop them; an
+	// empty list clears them (omitzero, so that Go clients can send one).
+	EnvFrom []EnvFromSource `json:"envFrom,omitzero"`
+
 	// VolumeMounts maps volumes into the container.
 	VolumeMounts []VolumeMount `json:"volumeMounts,omitempty"`
 
@@ -299,19 +308,20 @@ type BareCappResponse struct {
 	Labels          map[string]string `json:"labels,omitempty"`
 	Annotations     map[string]string `json:"annotations,omitempty"`
 
-	ScaleSpec     ScaleSpec     `json:"scaleSpec,omitempty"`
-	State         string        `json:"state,omitempty"`
-	Image         string        `json:"image,omitempty"`
-	ContainerName string        `json:"containerName,omitempty"`
-	ImageUpdate   *ImageUpdate  `json:"imageUpdate,omitempty"`
-	ContainerPort *int32        `json:"containerPort,omitempty"`
-	Size          CappSize      `json:"size,omitempty"`
-	Resources     *ResourceSpec `json:"resources,omitempty"`
-	Env           []EnvVar      `json:"env,omitempty"`
-	VolumeMounts  []VolumeMount `json:"volumeMounts,omitempty"`
-	RouteSpec     *RouteSpec    `json:"routeSpec,omitempty"`
-	LogSpec       *LogSpec      `json:"logSpec,omitempty"`
-	NFSVolumes    []NFSVolume   `json:"nfsVolumes,omitempty"`
+	ScaleSpec     ScaleSpec       `json:"scaleSpec,omitempty"`
+	State         string          `json:"state,omitempty"`
+	Image         string          `json:"image,omitempty"`
+	ContainerName string          `json:"containerName,omitempty"`
+	ImageUpdate   *ImageUpdate    `json:"imageUpdate,omitempty"`
+	ContainerPort *int32          `json:"containerPort,omitempty"`
+	Size          CappSize        `json:"size,omitempty"`
+	Resources     *ResourceSpec   `json:"resources,omitempty"`
+	Env           []EnvVar        `json:"env,omitempty"`
+	EnvFrom       []EnvFromSource `json:"envFrom,omitempty"`
+	VolumeMounts  []VolumeMount   `json:"volumeMounts,omitempty"`
+	RouteSpec     *RouteSpec      `json:"routeSpec,omitempty"`
+	LogSpec       *LogSpec        `json:"logSpec,omitempty"`
+	NFSVolumes    []NFSVolume     `json:"nfsVolumes,omitempty"`
 
 	SecretVolumes               []SecretVolume    `json:"secretVolumes,omitempty"`
 	ConfigMapVolumes            []ConfigMapVolume `json:"configMapVolumes,omitempty"`

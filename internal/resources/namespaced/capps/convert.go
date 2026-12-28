@@ -110,11 +110,9 @@ func ToK8s(req CappRequest, existing *cappv1alpha1.Capp, namespace string, sizes
 		container.Ports = []corev1.ContainerPort{port}
 	}
 
-	env, err := containerspec.EnvVarsToK8s(req.Env)
-	if err != nil {
+	if err := setEnv(&container, req); err != nil {
 		return nil, err
 	}
-	container.Env = containerspec.MergeEnvVars(env, container.Env)
 
 	container.VolumeMounts = nil
 	capp.Spec.ConfigurationSpec.Template.Spec.Volumes = nil
@@ -263,6 +261,28 @@ func ToK8s(req CappRequest, existing *cappv1alpha1.Capp, namespace string, sizes
 		capp.Spec.ConfigurationSpec.Template.Spec.Containers[0].Resources = resources
 	}
 	return capp, nil
+}
+
+// setEnv writes the request's env and envFrom to the container. Env replaces
+// the current list. An omitted envFrom is kept: clients that predate the field
+// would otherwise drop all of its variables on every update. An empty list
+// clears it.
+func setEnv(container *corev1.Container, req CappRequest) error {
+	env, err := containerspec.EnvVarsToK8s(req.Env)
+	if err != nil {
+		return err
+	}
+	container.Env = containerspec.MergeEnvVars(env, container.Env)
+
+	if req.EnvFrom == nil {
+		return nil
+	}
+	envFrom, err := containerspec.EnvFromToK8s(req.EnvFrom, container.EnvFrom)
+	if err != nil {
+		return err
+	}
+	container.EnvFrom = envFrom
+	return nil
 }
 
 // rolloutStrategyToK8s converts the DTO RolloutStrategy into the K8s type. Only
@@ -453,6 +473,7 @@ func BareFromK8s(meta metav1.ObjectMeta, spec cappv1alpha1.CappSpec, sizes confi
 		}
 		resp.Resources = containerspec.ResourceSpecFromK8s(c.Resources)
 		resp.Env = containerspec.EnvVarsFromK8s(c.Env)
+		resp.EnvFrom = containerspec.EnvFromFromK8s(c.EnvFrom)
 		resp.VolumeMounts = volumeMountsFromK8s(c.VolumeMounts)
 	}
 

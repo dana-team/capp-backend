@@ -349,6 +349,20 @@ Clients can label the Capps, Functions, Secrets and ConfigMaps they write, and f
 
 The prefixes are `common.ClientLabelPrefixes` in `pkg/api/common`.
 
+### Injecting a whole ConfigMap as environment variables
+
+`envFrom` turns every key of a ConfigMap in the Capp's namespace into an environment variable:
+
+```json
+{ "name": "my-app", "image": "ghcr.io/myorg/app:1.0.0", "envFrom": [{ "configMapRef": { "name": "app-env" } }] }
+```
+
+- **Secrets and prefixes.** Use `secretRef` instead of `configMapRef` for a Secret, and `prefix` to put text in front of every key.
+- **Precedence.** When a key appears more than once the last source wins, and a variable in `env` wins over all of them.
+- **Update.** Unlike `env`, omitting `envFrom` on `PUT` keeps the current sources. Send `[]` to remove them.
+- **Changed values.** Running pods keep the old values until they restart. Set `reloadOnBoundResourceChange: true` to restart the Capp when the ConfigMap is updated through this API.
+- **Validation.** The backend doesn't check that the ConfigMap exists; pods don't start while it is missing.
+
 ### Pulling images from a private registry
 
 A Capp can reference image pull secrets by name through `imagePullSecrets`. The backend writes them to the Capp's pod spec (`spec.configurationSpec.template.spec.imagePullSecrets`).

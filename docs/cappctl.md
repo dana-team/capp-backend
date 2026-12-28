@@ -469,6 +469,7 @@ cappctl create capps [flags]
 | `--container-name`      | Container name                                          |
 | `--container-port`      | Port the container listens on (Knative default `8080` if never set). Omitting it on update keeps the current port |
 | `--env`                 | Environment variable `KEY=VALUE` (repeatable)           |
+| `--env-from`            | Inject every key of a ConfigMap or Secret as an environment variable: `configmap/<name>[:PREFIX]` or `secret/<name>[:PREFIX]` (repeatable). The last source wins on a repeated key, and `--env` wins over all of them. On update it replaces all sources, and `--env-from ""` removes them |
 | `--reload-on-bound-change` | Restart the Capp when a Secret or ConfigMap it uses (env, envFrom, volumes, imagePullSecrets) is updated through capp-backend. On update, `--reload-on-bound-change=false` turns it off; omitting the flag keeps the current setting |
 
 **Example:**
@@ -507,6 +508,9 @@ cappctl update capps my-app --cluster prod --namespace my-team --state disabled 
 
 # Replace all env vars
 cappctl update capps my-app --cluster prod --namespace my-team --env DB_HOST=newhost --env DB_PORT=5433
+
+# Inject a whole ConfigMap, and a Secret with a prefix
+cappctl update capps my-app --cluster prod --namespace my-team --env-from configmap/app-env --env-from secret/db:DB_
 ```
 
 #### When the Capp has drifted

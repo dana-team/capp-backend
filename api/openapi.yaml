@@ -1470,6 +1470,30 @@ components:
         valueFrom:
           $ref: '#/components/schemas/EnvVarSource'
 
+    EnvSourceRef:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Name of the ConfigMap or Secret, in the Capp's namespace.
+          example: app-env
+
+    EnvFromSource:
+      type: object
+      description: |
+        Injects every key of a ConfigMap or Secret as an environment variable.
+        Exactly one of `configMapRef` or `secretRef` must be set.
+      properties:
+        prefix:
+          type: string
+          description: Put in front of every key. Optional.
+          example: APP_
+        configMapRef:
+          $ref: '#/components/schemas/EnvSourceRef'
+        secretRef:
+          $ref: '#/components/schemas/EnvSourceRef'
+
     VolumeMount:
       type: object
       required: [name, mountPath]
@@ -1874,6 +1898,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/EnvVar'
+        envFrom:
+          type: array
+          description: |
+            ConfigMaps and Secrets whose keys are all injected as environment
+            variables. When a key appears more than once the last source wins,
+            and `env` wins over all of them. Omitting it on update keeps the
+            current sources; an empty list clears them. Existence of the
+            ConfigMap or Secret is not validated. Running pods see changed
+            values only after a restart (see reloadOnBoundResourceChange).
+          items:
+            $ref: '#/components/schemas/EnvFromSource'
         volumeMounts:
           type: array
           items:
@@ -2081,6 +2116,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/EnvVar'
+        envFrom:
+          type: array
+          description: ConfigMaps and Secrets whose keys are all injected as environment variables.
+          items:
+            $ref: '#/components/schemas/EnvFromSource'
         volumeMounts:
           type: array
           items:
