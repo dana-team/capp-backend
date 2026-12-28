@@ -648,7 +648,8 @@ internal/
 │       ├── configmaps/  # ConfigMap CRUD handler
 │       ├── secrets/     # Secret CRUD handler
 │       ├── cfunc/pools/ # cfunc pool CRUD handler (Fission Environments; flavors and sizes from config)
-│       └── cfunc/functions/ # cfunc function CRUD, test call and logs (Fission Function + Package + triggers)
+│       ├── cfunc/functions/ # cfunc function CRUD, test call and logs (Fission Function + Package + triggers)
+│       └── cfunc/queuekinds/ # Broker types of queue triggers (Kafka): validation, defaults, credentials check
 └── server/         # Gin engine setup, route registration, auth endpoints
 pkg/k8s/            # Kubernetes scheme builder (registers CRD types)
 helm/
