@@ -109,6 +109,32 @@ func TestToK8s_WithNFSVolumes(t *testing.T) {
 	assert.Equal(t, "data", capp.Spec.VolumesSpec.NFSVolumes[0].Name)
 }
 
+func TestToK8s_NFSVersion(t *testing.T) {
+	existing := minimalCapp()
+	existing.Spec.VolumesSpec.NFSVolumes = []cappv1alpha1.NFSVolume{{Name: "data", NFSVersion: "3"}}
+
+	for name, tc := range map[string]struct {
+		existing *cappv1alpha1.Capp
+		volume   string
+		version  string
+		want     string
+	}{
+		"omitted on create leaves the CRD default":    {nil, "data", "", ""},
+		"omitted on update keeps the current version": {existing, "data", "", "3"},
+		"omitted for a new volume leaves the default": {existing, "other", "", ""},
+		"set on update replaces the current version":  {existing, "data", "4.2", "4.2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := minimalRequest()
+			req.NFSVolumes = []NFSVolume{{Name: tc.volume, Server: "nfs.local", Path: "/export", Capacity: "10Gi", NFSVersion: tc.version}}
+			capp, err := ToK8s(req, tc.existing, "ns1", minimalSizes())
+			require.NoError(t, err)
+			require.Len(t, capp.Spec.VolumesSpec.NFSVolumes, 1)
+			assert.Equal(t, tc.want, capp.Spec.VolumesSpec.NFSVolumes[0].NFSVersion)
+		})
+	}
+}
+
 func TestToK8s_InvalidNFSCapacity(t *testing.T) {
 	req := minimalRequest()
 	req.NFSVolumes = []NFSVolume{{Name: "data", Server: "nfs.local", Path: "/export", Capacity: "not-a-quantity"}}

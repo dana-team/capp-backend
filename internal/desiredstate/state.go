@@ -98,7 +98,7 @@ func StateOf(obj any) (State, error) {
 		projected = cappState{
 			Metadata:                    metadataOf(o.Labels, o.Annotations),
 			ReloadOnBoundResourceChange: o.Annotations[consts.BoundResourceRolloutAnnotation] == consts.BoundResourceRolloutEnabled,
-			Spec:                        o.Spec,
+			Spec:                        cappSpecOf(o.Spec),
 		}
 	case *corev1.ConfigMap:
 		projected = configMapState{Metadata: metadataOf(o.Labels, o.Annotations), Data: o.Data, BinaryData: o.BinaryData, Immutable: o.Immutable}
@@ -121,6 +121,20 @@ func StateOf(obj any) (State, error) {
 		return State{}, fmt.Errorf("encoding desired state: %w", err)
 	}
 	return decodeState(string(encoded), secret)
+}
+
+// defaultNFSVersion is the CRD default. It is projected as unset, so records
+// written before the field existed are not drift.
+const defaultNFSVersion = "4"
+
+func cappSpecOf(spec cappv1alpha1.CappSpec) cappv1alpha1.CappSpec {
+	spec.VolumesSpec.NFSVolumes = slices.Clone(spec.VolumesSpec.NFSVolumes)
+	for i := range spec.VolumesSpec.NFSVolumes {
+		if v := &spec.VolumesSpec.NFSVolumes[i]; v.NFSVersion == defaultNFSVersion {
+			v.NFSVersion = ""
+		}
+	}
+	return spec
 }
 
 type imageBuildState struct {

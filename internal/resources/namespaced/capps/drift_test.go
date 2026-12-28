@@ -59,7 +59,7 @@ func fullCappRequest() CappRequest {
 			},
 		},
 		LogSpec:                     &LogSpec{Type: "elastic", Host: "es.example.com", Target: "logs", User: "admin", PasswordSecret: "pw", PasswordKey: "password"},
-		NFSVolumes:                  []NFSVolume{{Name: "nfs1", Server: "nfs.local", Path: "/export", Capacity: "10Gi"}},
+		NFSVolumes:                  []NFSVolume{{Name: "nfs1", Server: "nfs.local", Path: "/export", Capacity: "10Gi", NFSVersion: "4.1"}},
 		SecretVolumes:               []SecretVolume{{Name: "sec-vol", SecretName: "my-secret", MountPath: "/secrets"}},
 		ConfigMapVolumes:            []ConfigMapVolume{{Name: "cm-vol", ConfigMapName: "my-cm", MountPath: "/config"}},
 		ImagePullSecrets:            []string{"ghcr-pull-secret"},
@@ -123,6 +123,7 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, req.NFSVolumes[0].Name, capp.Spec.VolumesSpec.NFSVolumes[0].Name, "NFSVolumes.Name not written by ToK8s")
 		assert.Equal(t, req.NFSVolumes[0].Server, capp.Spec.VolumesSpec.NFSVolumes[0].Server, "NFSVolumes.Server not written by ToK8s")
 		assert.Equal(t, req.NFSVolumes[0].Path, capp.Spec.VolumesSpec.NFSVolumes[0].Path, "NFSVolumes.Path not written by ToK8s")
+		assert.Equal(t, req.NFSVolumes[0].NFSVersion, capp.Spec.VolumesSpec.NFSVolumes[0].NFSVersion, "NFSVolumes.NFSVersion not written by ToK8s")
 		assert.Len(t, capp.Spec.ConfigurationSpec.Template.Spec.Volumes, len(req.SecretVolumes)+len(req.ConfigMapVolumes), "SecretVolumes/ConfigMapVolumes not written by ToK8s")
 		assert.Equal(t, "true", capp.Annotations[consts.BoundResourceRolloutAnnotation], "ReloadOnBoundResourceChange not written by ToK8s")
 	})
@@ -159,6 +160,7 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, req.NFSVolumes[0].Server, resp.NFSVolumes[0].Server, "NFSVolumes.Server not read by FromK8s")
 		assert.Equal(t, req.NFSVolumes[0].Path, resp.NFSVolumes[0].Path, "NFSVolumes.Path not read by FromK8s")
 		assert.Equal(t, req.NFSVolumes[0].Capacity, resp.NFSVolumes[0].Capacity, "NFSVolumes.Capacity not read by FromK8s")
+		assert.Equal(t, req.NFSVolumes[0].NFSVersion, resp.NFSVolumes[0].NFSVersion, "NFSVolumes.NFSVersion not read by FromK8s")
 		assert.Len(t, resp.SecretVolumes, 1, "SecretVolumes not read by FromK8s")
 		assert.Equal(t, req.SecretVolumes[0].SecretName, resp.SecretVolumes[0].SecretName, "SecretVolumes.SecretName not read by FromK8s")
 		assert.Len(t, resp.ConfigMapVolumes, 1, "ConfigMapVolumes not read by FromK8s")
@@ -269,7 +271,7 @@ func TestCappSpecFieldsHandled(t *testing.T) {
 			name: "NFSVolume",
 			typ:  reflect.TypeOf(cappv1alpha1.NFSVolume{}),
 			handled: map[string]string{
-				"Name": "", "Server": "", "Path": "", "Capacity": "",
+				"Name": "", "Server": "", "Path": "", "Capacity": "", "NFSVersion": "",
 			},
 		},
 	}
