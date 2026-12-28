@@ -27,6 +27,14 @@ func (c *ImageBuilds) List(ctx context.Context) (api.ListResponse, error) {
 	return out, err
 }
 
+// ListAllImageBuilds returns the ImageBuilds of every namespace on the cluster
+// that the caller may read.
+func ListAllImageBuilds(ctx context.Context, c *Client, cluster string) (api.ListResponse, error) {
+	var out api.ListResponse
+	err := c.Get(ctx, fmt.Sprintf("/api/v1/clusters/%s/imagebuilds", url.PathEscape(cluster)), &out)
+	return out, err
+}
+
 // Get returns one ImageBuild.
 func (c *ImageBuilds) Get(ctx context.Context, name string) (api.Response, error) {
 	var out api.Response

@@ -119,6 +119,53 @@ func TestListCommand(t *testing.T) {
 	}
 }
 
+func TestListAllNamespacesCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		namespace string
+		args      []string
+	}{
+		{name: "all-namespaces flag", namespace: "team", args: []string{"imagebuilds", "-A"}},
+		{name: "no namespace", args: []string{"imagebuilds"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var method, path string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				method, path = r.Method, r.URL.Path
+				_, _ = w.Write([]byte(`{"items":[{"name":"first","namespace":"team-a","spec":{}},{"name":"second","namespace":"team-b","spec":{}}],"total":2}`))
+			}))
+			defer srv.Close()
+			h := &handler{state: &root.State{Client: client.New(srv.URL, "", false), Cluster: "cluster", Namespace: tc.namespace}}
+			p := &cobra.Command{Use: "verb", SilenceErrors: true, SilenceUsage: true}
+			h.RegisterGetCommand(p)
+			var out bytes.Buffer
+			p.SetOut(&out)
+			p.SetArgs(tc.args)
+			if err := p.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if method != http.MethodGet || path != "/api/v1/clusters/cluster/imagebuilds" {
+				t.Fatalf("request = %s %s, want GET of the cluster-wide ImageBuild list", method, path)
+			}
+			for _, want := range []string{"NAMESPACE", "team-a", "team-b", "first", "second"} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("list output %q does not contain %q", out.String(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestAllNamespacesRejectsName(t *testing.T) {
+	h := &handler{state: &root.State{Client: client.New("http://unused.invalid", "", false), Cluster: "cluster", Namespace: "team"}}
+	p := &cobra.Command{Use: "verb", SilenceErrors: true, SilenceUsage: true}
+	h.RegisterGetCommand(p)
+	p.SetArgs([]string{"imagebuilds", "build", "-A"})
+	if err := p.Execute(); err == nil || !strings.Contains(err.Error(), "--all-namespaces") {
+		t.Fatalf("Execute() error = %v, want --all-namespaces rejection", err)
+	}
+}
+
 func TestRootMountsRebuildCommand(t *testing.T) {
 	state := &root.State{}
 	registry := resource.NewRegistry()

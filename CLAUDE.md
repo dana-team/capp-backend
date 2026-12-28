@@ -103,6 +103,10 @@ POST   /api/v1/clusters/:cluster/namespaces/:namespace/drift/adopt  (auth + clus
 GET    /api/v1/clusters/:cluster/configmaps            (auth + cluster) — list all configmaps across namespaces (dana.io/capp-managed=true only)
 GET    /api/v1/clusters/:cluster/secrets               (auth + cluster) — list all secrets across namespaces
 
+# imagebuilds handler — routes exist unless resources.imagebuilds.enabled is false
+GET    /api/v1/clusters/:cluster/imagebuilds           (auth + cluster) — list ImageBuilds (build.dana.io) across namespaces; Aggregate in backend-policy mode
+       /api/v1/clusters/:cluster/namespaces/:namespace/imagebuilds[/:name]   (CRUD) — plus POST …/:name/rebuild, …/:name/migrate and the token-authenticated …/:name/git-webhook
+
 # cfuncpools handler — routes exist only when resources.cfunc.enabled (default false)
 GET    /api/v1/clusters/:cluster/cfunc/pools           (auth + cluster) — list cfunc pools (Fission Environments) across namespaces
        /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/pools[/:name]   (CRUD) — DELETE is 409 while a Function in the namespace uses it

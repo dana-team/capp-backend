@@ -51,6 +51,7 @@ func TestRoutesLookup(t *testing.T) {
 		{http.MethodGet, "/api/v1/clusters/:cluster", policy.Discovery, true},
 		{http.MethodGet, "/api/v1/clusters/:cluster/namespaces", policy.Discovery, true},
 		{http.MethodGet, "/api/v1/clusters/:cluster/secrets", policy.Aggregate, true},
+		{http.MethodGet, "/api/v1/clusters/:cluster/imagebuilds", policy.Aggregate, true},
 		{http.MethodGet, "/api/v1/cfunc/flavors", policy.Public, true},
 		{http.MethodGet, "/api/v1/cfunc/sizes", policy.Public, true},
 		{http.MethodGet, "/api/v1/clusters/:cluster/cfunc/pools", policy.Aggregate, true},

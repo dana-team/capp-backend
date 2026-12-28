@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestValidate(t *testing.T) {
@@ -734,6 +735,73 @@ func TestGitWebhookRejectsBodyOverLimit(t *testing.T) {
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, request)
 	assert.Equal(t, http.StatusBadRequest, response.Code)
+}
+
+func TestImageBuildListAllCoversEveryNamespace(t *testing.T) {
+	foreign := imageBuild("foreign", "registry.example.test/team/foreign")
+	foreign.SetNamespace("team-c")
+	engine, k8sClient, _ := trackedImageBuildEngine(t, foreign)
+	for _, target := range []struct{ namespace, name string }{
+		{"team-a", "first"}, {"team-b", "second"}, {"team-b", "gone"},
+	} {
+		body := `{"name":"` + target.name + `","spec":{"source":{"type":"Git","git":{"url":"https://example.test/repo.git"}},"buildFile":{"mode":"Present"},"output":{"image":"registry.example.test/team/` + target.name + `"}}}`
+		path := "/api/v1/clusters/c1/namespaces/" + target.namespace + "/imagebuilds"
+		if w := engine.Post(path, strings.NewReader(body)); w.Code != http.StatusCreated {
+			t.Fatalf("POST ImageBuild %s/%s = %d, want %d: %s", target.namespace, target.name, w.Code, http.StatusCreated, w.Body.String())
+		}
+	}
+	changed := newObject("team-a", "first")
+	require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(changed), changed))
+	require.NoError(t, unstructured.SetNestedField(changed.Object, "registry.example.test/team/updated", "spec", "output", "image"))
+	require.NoError(t, k8sClient.Update(t.Context(), changed))
+	require.NoError(t, k8sClient.Delete(t.Context(), newObject("team-b", "gone")))
+
+	w := engine.Get("/api/v1/clusters/c1/imagebuilds")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var response api.ListResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	assert.Equal(t, 3, response.Total)
+	got := map[string]*drift.Drift{}
+	for _, item := range response.Items {
+		got[item.Namespace+"/"+item.Name] = item.Drift
+	}
+	require.Len(t, got, 3)
+	require.Contains(t, got, "team-a/first")
+	require.Contains(t, got, "team-b/second")
+	require.Contains(t, got, "team-c/foreign")
+	if assert.NotNil(t, got["team-c/foreign"]) {
+		assert.Equal(t, drift.StateUnmanaged, got["team-c/foreign"].State)
+	}
+	if assert.NotNil(t, got["team-a/first"]) {
+		assert.Equal(t, drift.StateChanged, got["team-a/first"].State)
+	}
+	if assert.NotNil(t, got["team-b/second"]) {
+		assert.Equal(t, drift.StateInSync, got["team-b/second"].State)
+	}
+	require.Len(t, response.Missing, 1)
+	assert.Equal(t, "team-b", response.Missing[0].Namespace)
+	assert.Equal(t, "gone", response.Missing[0].Name)
+}
+
+func TestImageBuildListAllReturnsEmptyList(t *testing.T) {
+	engine, _ := imageBuildEngine(t)
+	w := testutil.ServeHTTP(engine, http.MethodGet, "/imagebuilds", nil)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"items":[],"total":0}`, w.Body.String())
+}
+
+func TestImageBuildListAllReportsListError(t *testing.T) {
+	scheme := runtime.NewScheme()
+	gv := schema.GroupVersion{Group: apiGroup, Version: apiVersion}
+	scheme.AddKnownTypeWithName(imageBuildGVK, &unstructured.Unstructured{})
+	scheme.AddKnownTypeWithName(gv.WithKind("ImageBuildList"), &unstructured.UnstructuredList{})
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+			return apierrorsk8s.NewForbidden(schema.GroupResource{Group: apiGroup, Resource: resource}, "", errors.New("cluster-wide list denied"))
+		},
+	}).Build()
+	w := testutil.ServeHTTP(testutil.EngineWithClient(t, k8sClient, New()), http.MethodGet, "/imagebuilds", nil)
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 }
 
 func imageBuildEngine(t *testing.T, objects ...client.Object) (*gin.Engine, client.Client) {

@@ -810,6 +810,7 @@ spec:
 ```sh
 cappctl create imagebuilds app-build -f imagebuild.yaml
 cappctl get imagebuilds
+cappctl get imagebuilds -A
 cappctl get imagebuilds app-build -o yaml
 cappctl update imagebuilds app-build -f imagebuild.yaml
 cappctl rebuild imagebuilds app-build --tag release-1
@@ -820,6 +821,6 @@ Create the `app-build-webhook` Secret in the ImageBuild namespace with the `toke
 
 The backend identity configured for the target cluster must have Kubernetes `get` permission on the referenced Secret in the ImageBuild namespace. In Kubernetes authorization mode, grant this permission to that backend identity; webhook requests do not use the credentials of the user who configured the ImageBuild.
 
-Select the cluster and namespace through flags or the active context. Update replaces the entire configuration, clearing omitted optional fields. Configuration changes do not start a build. A rebuild response means the request was accepted, not that a build started or completed; inspect status separately. A published image does not imply a Capp rollout.
+Select the cluster and namespace through flags or the active context. `get imagebuilds` without a name lists every namespace you can read when you pass `-A` (`--all-namespaces`) or select no namespace, and the table then shows each ImageBuild's namespace; `-A` cannot be combined with a name. Update replaces the entire configuration, clearing omitted optional fields. Configuration changes do not start a build. A rebuild response means the request was accepted, not that a build started or completed; inspect status separately. A published image does not imply a Capp rollout.
 
 OnPush requires `spec.rebuild.mode: OnPush` and `spec.onPush` webhook Secret name and key. OnPush and annotation rebuild requests are mutually exclusive. OnPush pins the build source revision and output tag to the pushed commit SHA.

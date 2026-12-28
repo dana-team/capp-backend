@@ -1871,6 +1871,21 @@ components:
             latestImage: {type: string}
             onPush: {type: object, additionalProperties: true}
 
+    ImageBuildList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ImageBuild'}
+        total:
+          type: integer
+          example: 2
+        missing:
+          type: array
+          description: ImageBuilds with a recorded desired state that no longer exist. Not counted in total.
+          items: {$ref: '#/components/schemas/DriftMissing'}
+
     CappRequest:
       type: object
       required: [name]
@@ -4697,6 +4712,33 @@ paths:
           $ref: '#/components/responses/NotFound'
 
   # ── Capps ──────────────────────────────────────────────────────────────────────
+  /api/v1/clusters/{cluster}/imagebuilds:
+    get:
+      tags: [imagebuilds]
+      summary: List ImageBuilds across all namespaces
+      description: |
+        Returns the ImageBuilds of every namespace the authenticated user can read.
+        In Kubernetes authorization mode this is one list with the caller's credentials,
+        so the caller needs permission to list ImageBuilds across the cluster. In
+        backend-policy mode it reads only the namespaces the caller's policy allows.
+        Each item carries its own `namespace`.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+      responses:
+        "200":
+          description: ImageBuild list (all namespaces).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImageBuildList'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403": {$ref: '#/components/responses/Forbidden'}
+        "503":
+          description: Cluster is unhealthy, or backend-policy observations required by this operation are unavailable (INTERNAL_ERROR with details.reason POLICY_UNAVAILABLE).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
   /api/v1/clusters/{cluster}/namespaces/{namespace}/imagebuilds:
     get:
       tags: [imagebuilds]
