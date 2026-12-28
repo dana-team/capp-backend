@@ -13,6 +13,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/cluster"
 	"github.com/dana-team/capp-backend/internal/desiredstate"
 	"github.com/dana-team/capp-backend/internal/desiredstate/desiredstatetest"
+	"github.com/dana-team/capp-backend/internal/resources/consts"
 	"github.com/dana-team/capp-backend/internal/resources/tracking/trackingtest"
 	"github.com/dana-team/capp-backend/internal/testutil"
 	"github.com/dana-team/capp-backend/pkg/api/drift"
@@ -317,7 +318,7 @@ func TestImageBuildMigrationCreatesFreshDestination(t *testing.T) {
 		IsNamespaceAllowedFn: func(_ *cluster.ClusterClient, namespace string) bool { return namespace == "target" },
 	}
 	tracker, store := trackingtest.New(t)
-	handler := New("").WithTracker(tracker).WithClusterManager(manager)
+	handler := New().WithTracker(tracker).WithClusterManager(manager)
 	engine := trackingtest.Engine(t, sourceClient, handler)
 	w := engine.PostJSON("/api/v1/clusters/c1/namespaces/team-a/imagebuilds/build/migrate", api.MigrateRequest{
 		TargetCluster: "c2", TargetNamespace: "target",
@@ -363,6 +364,33 @@ func TestImageBuildMigrationCreatesFreshDestination(t *testing.T) {
 	}
 }
 
+func TestMigrate(t *testing.T) {
+	source := webhookImageBuild("build", "registry.example.test/team/app")
+	source.Object["status"] = map[string]any{"latestImage": "registry.example.test/team/app:release-1"}
+	sourceClient := imageBuildClient(t, source)
+	targetClient := imageBuildClient(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "target"}})
+	targetCluster := &cluster.ClusterClient{}
+	targetCluster.SetHealthy(true)
+	manager := &testutil.MockClusterManager{
+		GetFn:                func(string) (*cluster.ClusterClient, error) { return targetCluster, nil },
+		ClientForFn:          func(*cluster.ClusterClient, auth.ClusterCredential) (client.Client, error) { return targetClient, nil },
+		IsNamespaceAllowedFn: func(*cluster.ClusterClient, string) bool { return true },
+	}
+	engine := trackingtest.Engine(t, sourceClient, New().WithClusterManager(manager))
+	w := engine.PostJSON("/api/v1/clusters/c1/namespaces/team-a/imagebuilds/build/migrate", api.MigrateRequest{
+		TargetCluster: "c2", TargetNamespace: "target", DeleteSource: true,
+	})
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "remove gitWebhook") {
+		t.Fatalf("migrate with webhook = %d %s, want conflict explaining reconfiguration", w.Code, w.Body.String())
+	}
+	if err := sourceClient.Get(t.Context(), client.ObjectKeyFromObject(source), newObject("team-a", "build")); err != nil {
+		t.Fatalf("source after rejected migration: %v", err)
+	}
+	if err := targetClient.Get(t.Context(), client.ObjectKey{Namespace: "target", Name: "build"}, newObject("target", "build")); !apierrorsk8s.IsNotFound(err) {
+		t.Fatalf("destination after rejected migration: got %v, want not found", err)
+	}
+}
+
 func TestCheckMigrationOutputRejectsSourceRepositoryOnSameCluster(t *testing.T) {
 	source := imageBuild("build", "registry.example.test/team/app")
 	client := imageBuildClient(t, source)
@@ -396,7 +424,7 @@ func TestImageBuildMigrationCanMoveWithinCluster(t *testing.T) {
 		},
 		IsNamespaceAllowedFn: func(*cluster.ClusterClient, string) bool { return true },
 	}
-	engine := trackingtest.Engine(t, sourceClient, New("").WithClusterManager(manager))
+	engine := trackingtest.Engine(t, sourceClient, New().WithClusterManager(manager))
 	w := engine.PostJSON("/api/v1/clusters/c1/namespaces/team-a/imagebuilds/build/migrate", api.MigrateRequest{
 		TargetCluster: "c1", TargetNamespace: "target", DeleteSource: true,
 	})
@@ -424,7 +452,7 @@ func TestImageBuildMigrationCanDeleteSourceAfterCopy(t *testing.T) {
 		ClientForFn:          func(*cluster.ClusterClient, auth.ClusterCredential) (client.Client, error) { return targetClient, nil },
 		IsNamespaceAllowedFn: func(*cluster.ClusterClient, string) bool { return true },
 	}
-	engine := trackingtest.Engine(t, sourceClient, New("").WithClusterManager(manager))
+	engine := trackingtest.Engine(t, sourceClient, New().WithClusterManager(manager))
 	w := engine.PostJSON("/api/v1/clusters/c1/namespaces/team-a/imagebuilds/build/migrate", api.MigrateRequest{
 		TargetCluster: "c2", TargetNamespace: "target", DeleteSource: true,
 	})
@@ -455,7 +483,7 @@ func TestImageBuildMigrationRollsBackWhenSourceDeleteFails(t *testing.T) {
 		ClientForFn:          func(*cluster.ClusterClient, auth.ClusterCredential) (client.Client, error) { return targetClient, nil },
 		IsNamespaceAllowedFn: func(*cluster.ClusterClient, string) bool { return true },
 	}
-	engine := trackingtest.Engine(t, sourceClient, New("").WithClusterManager(manager))
+	engine := trackingtest.Engine(t, sourceClient, New().WithClusterManager(manager))
 	w := engine.PostJSON("/api/v1/clusters/c1/namespaces/team-a/imagebuilds/build/migrate", api.MigrateRequest{
 		TargetCluster: "c2", TargetNamespace: "target", DeleteSource: true,
 	})
@@ -534,7 +562,7 @@ func TestImageBuildMigrationRequiresTargetNamespaceAccess(t *testing.T) {
 			return nil, nil
 		},
 	}
-	engine := trackingtest.Engine(t, imageBuildClient(t, source), New("").WithClusterManager(manager))
+	engine := trackingtest.Engine(t, imageBuildClient(t, source), New().WithClusterManager(manager))
 	w := engine.PostJSON("/api/v1/clusters/c1/namespaces/team-a/imagebuilds/build/migrate", api.MigrateRequest{
 		TargetCluster: "c2", TargetNamespace: "denied",
 	})
@@ -559,11 +587,12 @@ func trackedImageBuildEngine(t *testing.T, objects ...client.Object) (*testutil.
 	t.Helper()
 	tracker, store := trackingtest.New(t)
 	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
 	gv := schema.GroupVersion{Group: apiGroup, Version: apiVersion}
 	scheme.AddKnownTypeWithName(imageBuildGVK, &unstructured.Unstructured{})
 	scheme.AddKnownTypeWithName(gv.WithKind("ImageBuildList"), &unstructured.UnstructuredList{})
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
-	return trackingtest.Engine(t, k8sClient, New("").WithTracker(tracker)), k8sClient, store
+	return trackingtest.Engine(t, k8sClient, New().WithTracker(tracker)), k8sClient, store
 }
 
 func TestRebuildWritesRequestAnnotation(t *testing.T) {
@@ -591,8 +620,8 @@ func TestRebuildRejectsInvalidTagAndPendingRequest(t *testing.T) {
 }
 
 func TestGitWebhookRecordsTagForNamedImageBuild(t *testing.T) {
-	engine, k8sClient := imageBuildEngine(t, imageBuild("build", "registry.example.test/team/app"))
-	h := New("webhook-secret")
+	engine, k8sClient := imageBuildEngine(t, webhookImageBuild("build", "registry.example.test/team/app"), webhookTokenSecret())
+	h := New()
 	h.RegisterWebhookRoute(engine.Group(""))
 	path := "/namespaces/team-a/imagebuilds/build/git-webhook"
 	unauthorized := testutil.ServeHTTP(engine, http.MethodPost, path, strings.NewReader(`{"tag":"release-1"}`))
@@ -629,14 +658,64 @@ func TestGitWebhookRecordsTagForNamedImageBuild(t *testing.T) {
 	request.Header.Set("X-Gitlab-Token", "webhook-secret")
 	response = httptest.NewRecorder()
 	engine.ServeHTTP(response, request)
-	assert.Equal(t, http.StatusNotFound, response.Code)
+	assert.Equal(t, http.StatusUnauthorized, response.Code)
 }
 
+func TestGitWebhookAuthentication(t *testing.T) {
+	unconfigured := imageBuild("unconfigured", "registry.example.test/team/unconfigured")
+	configured := webhookImageBuild("configured", "registry.example.test/team/configured")
+	missing := webhookImageBuild("missing", "registry.example.test/team/missing")
+	missing.SetAnnotations(map[string]string{consts.ImageBuildGitWebhookSecretNameAnnotation: "absent", consts.ImageBuildGitWebhookSecretKeyAnnotation: "token"})
+	engine, _ := imageBuildEngine(t, unconfigured, configured, missing, webhookTokenSecret())
+	New().RegisterWebhookRoute(engine.Group(""))
+	for _, tc := range []struct {
+		name, token string
+		want        int
+	}{
+		{"unconfigured", "webhook-secret", http.StatusUnauthorized},
+		{"configured", "wrong-secret", http.StatusUnauthorized},
+		{"configured", "webhook-secret", http.StatusAccepted},
+		{"missing", "webhook-secret", http.StatusUnauthorized},
+	} {
+		t.Run(tc.name+"/"+tc.token, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/namespaces/team-a/imagebuilds/"+tc.name+"/git-webhook", strings.NewReader(`{"tag":"release-1"}`))
+			request.Header.Set("X-Gitlab-Token", tc.token)
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, request)
+			assert.Equal(t, tc.want, response.Code)
+		})
+	}
+}
+
+func TestGitWebhookRejectsChangedImageBuild(t *testing.T) {
+	engine, k8sClient := imageBuildEngine(t, webhookImageBuild("build", "registry.example.test/team/app"), webhookTokenSecret())
+	New().RegisterWebhookRoute(engine.Group(""))
+	body := strings.NewReader(`{"tag":"release-1"}`)
+	request := httptest.NewRequest(http.MethodPost, "/namespaces/team-a/imagebuilds/build/git-webhook", readFunc(func(p []byte) (int, error) {
+		object := newObject("team-a", "build")
+		require.NoError(t, k8sClient.Get(context.Background(), client.ObjectKeyFromObject(object), object))
+		object.SetAnnotations(map[string]string{consts.ImageBuildGitWebhookSecretNameAnnotation: "new-hook"})
+		require.NoError(t, k8sClient.Update(context.Background(), object))
+		return body.Read(p)
+	}))
+	request.Header.Set("X-Gitlab-Token", "webhook-secret")
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, request)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	object := newObject("team-a", "build")
+	require.NoError(t, k8sClient.Get(context.Background(), client.ObjectKeyFromObject(object), object))
+	assert.NotContains(t, object.GetAnnotations(), rebuildRequestAnnotation)
+}
+
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
+
 func TestGitWebhookRejectsFullOperatorQueue(t *testing.T) {
-	object := imageBuild("build", "registry.example.test/team/app")
+	object := webhookImageBuild("build", "registry.example.test/team/app")
 	object.Object["status"] = map[string]any{"pendingRebuildRequests": make([]any, 100)}
-	engine, _ := imageBuildEngine(t, object)
-	h := New("webhook-secret")
+	engine, _ := imageBuildEngine(t, object, webhookTokenSecret())
+	h := New()
 	h.RegisterWebhookRoute(engine.Group(""))
 	request := httptest.NewRequest(http.MethodPost, "/namespaces/team-a/imagebuilds/build/git-webhook", strings.NewReader(`{"tag":"release-1"}`))
 	request.Header.Set("X-Gitlab-Token", "webhook-secret")
@@ -646,8 +725,8 @@ func TestGitWebhookRejectsFullOperatorQueue(t *testing.T) {
 }
 
 func TestGitWebhookRejectsBodyOverLimit(t *testing.T) {
-	engine, _ := imageBuildEngine(t, imageBuild("build", "registry.example.test/team/app"))
-	h := New("webhook-secret")
+	engine, _ := imageBuildEngine(t, webhookImageBuild("build", "registry.example.test/team/app"), webhookTokenSecret())
+	h := New()
 	h.RegisterWebhookRoute(engine.Group(""))
 	body := `{"tag":"release-1"}` + strings.Repeat(" ", 1<<20)
 	request := httptest.NewRequest(http.MethodPost, "/namespaces/team-a/imagebuilds/build/git-webhook", strings.NewReader(body))
@@ -660,11 +739,25 @@ func TestGitWebhookRejectsBodyOverLimit(t *testing.T) {
 func imageBuildEngine(t *testing.T, objects ...client.Object) (*gin.Engine, client.Client) {
 	t.Helper()
 	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
 	gv := schema.GroupVersion{Group: apiGroup, Version: apiVersion}
 	scheme.AddKnownTypeWithName(imageBuildGVK, &unstructured.Unstructured{})
 	scheme.AddKnownTypeWithName(gv.WithKind("ImageBuildList"), &unstructured.UnstructuredList{})
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
-	return testutil.EngineWithClient(t, k8sClient, New("")), k8sClient
+	return testutil.EngineWithClient(t, k8sClient, New()), k8sClient
+}
+
+func webhookImageBuild(name, image string) *unstructured.Unstructured {
+	object := imageBuild(name, image)
+	object.SetAnnotations(map[string]string{
+		consts.ImageBuildGitWebhookSecretNameAnnotation: "webhook",
+		consts.ImageBuildGitWebhookSecretKeyAnnotation:  "token",
+	})
+	return object
+}
+
+func webhookTokenSecret() *corev1.Secret {
+	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "webhook"}, Data: map[string][]byte{"token": []byte("webhook-secret")}}
 }
 
 func imageBuild(name, image string) *unstructured.Unstructured {

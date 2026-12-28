@@ -28,7 +28,6 @@ func TestBackendPolicyImagebuildWebhook(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	cfg, mgr := authorizationConfig(t, upstream.URL)
 	cfg.Resources.Imagebuilds.Enabled = true
-	cfg.Resources.Imagebuilds.WebhookToken = "secret"
 	mgr.IsNamespaceAllowedFn = func(_ *cluster.ClusterClient, namespace string) bool { return namespace == "team-a" }
 	gv := schema.GroupVersion{Group: consts.ImageBuildAPIGroup, Version: consts.ImageBuildAPIVersion}
 	gvk := gv.WithKind(consts.ImageBuildResourceKind)
@@ -44,7 +43,10 @@ func TestBackendPolicyImagebuildWebhook(t *testing.T) {
 	object.SetGroupVersionKind(gvk)
 	object.SetNamespace("team-a")
 	object.SetName("build")
-	object.Object["spec"] = map[string]any{"onPush": map[string]any{"webhookSecretRef": map[string]any{"name": "hook", "key": "token"}}}
+	object.SetAnnotations(map[string]string{
+		consts.ImageBuildGitWebhookSecretNameAnnotation: "hook",
+		consts.ImageBuildGitWebhookSecretKeyAnnotation:  "token",
+	})
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "hook"}, Data: map[string][]byte{"token": []byte("secret")}}
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithRESTMapper(mapper).WithObjects(object, secret).Build()
 	srv, err := newServer(cfg, "dev", &testutil.MockAuthManager{}, mgr, policyRegistry(t, true), zap.NewNop(), serverOptions{}, func() (*rest.Config, error) {

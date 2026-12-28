@@ -44,6 +44,11 @@ func (h *Handler) migrate(c *gin.Context) {
 		apierrors.Respond(c, err)
 		return
 	}
+	annotations := source.GetAnnotations()
+	if annotations[consts.ImageBuildGitWebhookSecretNameAnnotation] != "" || annotations[consts.ImageBuildGitWebhookSecretKeyAnnotation] != "" {
+		apierrors.Respond(c, apierrors.NewConflict("remove gitWebhook before migration and configure it again at the destination"))
+		return
+	}
 	if !migrationReady(source) {
 		apierrors.Respond(c, apierrors.NewConflict("ImageBuild migration requires a terminal build and no pending request"))
 		return
