@@ -50,6 +50,8 @@ config:
     writeTimeoutSeconds: 30
     idleTimeoutSeconds: 60
     corsAllowedOrigins: []
+    # HTTPS base URL containing <version>/cappctl-* artifacts; empty disables downloads.
+    cliDownloadBaseURL: ""
 
   auth:
     mode: "passthrough"
