@@ -33,7 +33,7 @@ func TestImageBuildToolSet(t *testing.T) {
 		switch {
 		case r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
-		case r.URL.Path == base && r.Method == http.MethodGet:
+		case (r.URL.Path == base || r.URL.Path == "/api/v1/clusters/cluster/imagebuilds") && r.Method == http.MethodGet:
 			_, _ = w.Write([]byte(`{"items":[{"name":"build","namespace":"ns","spec":{},"status":{"phase":"Failed","lastSuccessfulImage":"image:old"}}],"total":1}`))
 		case r.URL.Path == base+"/build/rebuild":
 			_, _ = w.Write([]byte(`{"accepted":true}`))
@@ -58,6 +58,7 @@ func TestImageBuildToolSet(t *testing.T) {
 		body               map[string]any
 	}{
 		{"imagebuild_list", "GET", base, map[string]any{"cluster": "cluster", "namespace": "ns"}, nil},
+		{"imagebuild_list", "GET", "/api/v1/clusters/cluster/imagebuilds", map[string]any{"cluster": "cluster"}, nil},
 		{"imagebuild_get", "GET", base + "/build", map[string]any{"cluster": "cluster", "namespace": "ns", "name": "build"}, nil},
 		{"imagebuild_create", "POST", base, map[string]any{"cluster": "cluster", "namespace": "ns", "name": "build", "spec": intent.Spec}, wantBody},
 		{"imagebuild_update", "PUT", base + "/build", map[string]any{"cluster": "cluster", "namespace": "ns", "name": "build", "spec": intent.Spec}, wantBody},

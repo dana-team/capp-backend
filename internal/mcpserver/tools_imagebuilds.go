@@ -21,6 +21,11 @@ type imageBuildTarget struct {
 	Namespace string `json:"namespace" jsonschema:"the target namespace"`
 }
 
+type imageBuildListInput struct {
+	Cluster   string `json:"cluster" jsonschema:"the target cluster name"`
+	Namespace string `json:"namespace,omitempty" jsonschema:"optional: restrict the list to this namespace; omit to list ImageBuilds across every namespace on the cluster"`
+}
+
 type imageBuildNamedInput struct {
 	imageBuildTarget
 	Name string `json:"name" jsonschema:"the ImageBuild name"`
@@ -57,9 +62,17 @@ func imageBuildClient(ctx context.Context, be *Backend, target imageBuildTarget)
 func (ImageBuildToolSet) Register(s *mcp.Server, be *Backend) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "imagebuild_list", Annotations: readOnly("List ImageBuilds"),
-		Description: "List ImageBuilds in a cluster and namespace, including returned observations and warnings.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in imageBuildTarget) (*mcp.CallToolResult, imagebuilds.ListResponse, error) {
-		c, err := imageBuildClient(ctx, be, in)
+		Description: "List ImageBuilds on a cluster, optionally restricted to one namespace, including returned observations and warnings.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in imageBuildListInput) (*mcp.CallToolResult, imagebuilds.ListResponse, error) {
+		if in.Namespace == "" {
+			c, err := be.Client(ctx)
+			if err != nil {
+				return nil, imagebuilds.ListResponse{}, err
+			}
+			out, err := client.ListAllImageBuilds(ctx, c, in.Cluster)
+			return nil, out, err
+		}
+		c, err := imageBuildClient(ctx, be, imageBuildTarget(in))
 		if err != nil {
 			return nil, imagebuilds.ListResponse{}, err
 		}

@@ -19,6 +19,7 @@ import (
 	webhookconfig "github.com/dana-team/capp-backend/internal/resources/imagebuilds"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
+	"github.com/dana-team/capp-backend/pkg/api/drift"
 	api "github.com/dana-team/capp-backend/pkg/api/imagebuilds"
 	"github.com/gin-gonic/gin"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -65,8 +66,10 @@ func (h *Handler) WithClusterManager(manager cluster.ClusterManager) *Handler {
 // Name returns the resource handler name.
 func (h *Handler) Name() string { return "imagebuilds" }
 
-// RegisterRoutes registers ImageBuild CRUD routes.
+// RegisterRoutes registers the cluster-wide ImageBuild list and the
+// namespaced ImageBuild CRUD routes.
 func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
+	rg.GET("/"+resource, h.listAll)
 	group := rg.Group("/namespaces/:namespace/" + resource)
 	group.GET("", h.list)
 	group.POST("", h.create)
@@ -160,27 +163,53 @@ type (
 
 type response = api.Response
 
+// listAll handles GET /api/v1/clusters/:cluster/imagebuilds: the ImageBuilds
+// of every namespace the caller may read. In backend-policy mode ListAll reads
+// only the namespaces the caller's policy allows.
+func (h *Handler) listAll(c *gin.Context) {
+	list := newList()
+	if !namespaced.ListAll(c, list) {
+		return
+	}
+	objects := listObjects(list)
+	drifts, missing := h.tracker.InspectAll(c, desiredstate.KindImageBuild, objects)
+	respondList(c, list, drifts, missing)
+}
+
 func (h *Handler) list(c *gin.Context) {
 	k8sClient := namespaced.ExtractClient(c)
 	if k8sClient == nil {
 		return
 	}
-	var list unstructured.UnstructuredList
-	list.SetGroupVersionKind(imageBuildGVK.GroupVersion().WithKind(consts.ImageBuildResourceKind + "List"))
-	if err := k8sClient.List(c.Request.Context(), &list, client.InNamespace(c.Param("namespace"))); err != nil {
+	list := newList()
+	if err := k8sClient.List(c.Request.Context(), list, client.InNamespace(c.Param("namespace"))); err != nil {
 		apierrors.Respond(c, err)
 		return
 	}
-	items := make([]response, 0, len(list.Items))
+	drifts, missing := h.tracker.InspectList(c, desiredstate.KindImageBuild, c.Param("namespace"), listObjects(list))
+	respondList(c, list, drifts, missing)
+}
+
+func newList() *unstructured.UnstructuredList {
+	list := &unstructured.UnstructuredList{}
+	list.SetGroupVersionKind(imageBuildGVK.GroupVersion().WithKind(consts.ImageBuildResourceKind + "List"))
+	return list
+}
+
+func listObjects(list *unstructured.UnstructuredList) []client.Object {
 	objects := make([]client.Object, len(list.Items))
 	for i := range list.Items {
-		item := toResponse(&list.Items[i])
-		items = append(items, item)
 		objects[i] = &list.Items[i]
 	}
-	drifts, missing := h.tracker.InspectList(c, desiredstate.KindImageBuild, c.Param("namespace"), objects)
-	for i := range items {
-		items[i].Drift = drifts[i]
+	return objects
+}
+
+func respondList(c *gin.Context, list *unstructured.UnstructuredList, drifts []*drift.Drift, missing []drift.Missing) {
+	items := make([]response, 0, len(list.Items))
+	for i := range list.Items {
+		item := toResponse(&list.Items[i])
+		item.Drift = drifts[i]
+		items = append(items, item)
 	}
 	c.JSON(http.StatusOK, api.ListResponse{Items: items, Total: len(items), Missing: missing})
 }

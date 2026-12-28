@@ -14,8 +14,10 @@ import (
 	requestpolicy "github.com/dana-team/capp-backend/internal/middleware/policy"
 	"github.com/dana-team/capp-backend/internal/resources/consts"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/configmaps"
+	"github.com/dana-team/capp-backend/internal/resources/namespaced/imagebuilds"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/secrets"
 	"github.com/dana-team/capp-backend/internal/testutil"
+	imagebuildapi "github.com/dana-team/capp-backend/pkg/api/imagebuilds"
 	cappv1alpha1 "github.com/dana-team/container-app-operator/api/v1alpha1"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -27,6 +29,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
@@ -290,6 +293,51 @@ func TestListAggregate(t *testing.T) {
 	})
 }
 
+// TestListAggregateImageBuilds covers a kind the backend reads as
+// unstructured objects, which the typed kinds above do not.
+func TestListAggregateImageBuilds(t *testing.T) {
+	store, observations, policy := policyStore(t, nil)
+	addAggregateNamespace(t, store, observations, policy, "team-b")
+	addAggregateNamespace(t, store, observations, policy, "team-c")
+	objects := make([]client.Object, 0, 4)
+	for _, entry := range []struct{ namespace, name string }{
+		{"team-a", "a"}, {"team-b", "b"}, {"team-c", "excluded"}, {"team-d", "unassigned"},
+	} {
+		build := &unstructured.Unstructured{}
+		build.SetGroupVersionKind(imageBuildGVK)
+		build.SetNamespace(entry.namespace)
+		build.SetName(entry.name)
+		build.Object["spec"] = map[string]any{"output": map[string]any{"image": "registry.example.test/" + entry.name + "-image"}}
+		objects = append(objects, build)
+	}
+	var namespaces []string
+	scheme := testutil.TestScheme(t)
+	scheme.AddKnownTypeWithName(imageBuildGVK, &unstructured.Unstructured{})
+	scheme.AddKnownTypeWithName(imageBuildGVK.GroupVersion().WithKind(imageBuildGVK.Kind+"List"), &unstructured.UnstructuredList{})
+	execution := clientfake.NewClientBuilder().WithScheme(scheme).WithRESTMapper(policyExecutionMapper()).WithObjects(objects...).
+		WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, reader client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				options := (&client.ListOptions{}).ApplyOptions(opts)
+				namespaces = append(namespaces, options.Namespace)
+				return reader.List(ctx, list, opts...)
+			},
+		}).Build()
+	r := aggregateRouter(t, requestpolicy.Target{Store: store, ExecutionClient: execution}, "alice", []string{"team-a", "team-b"}, zap.NewNop())
+	w := policyRequest(r, http.MethodGet, "/api/v1/clusters/c1/imagebuilds", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var response imagebuildapi.ListResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	names := make([]string, 0, len(response.Items))
+	for _, item := range response.Items {
+		names = append(names, item.Namespace+"/"+item.Name)
+	}
+	require.Equal(t, []string{"team-a/a", "team-b/b"}, names)
+	require.Equal(t, 2, response.Total)
+	require.Equal(t, []string{"team-a", "team-b"}, namespaces)
+	require.NotContains(t, w.Body.String(), "excluded-image")
+	require.NotContains(t, w.Body.String(), "unassigned-image")
+}
+
 func aggregateRouter(t *testing.T, target requestpolicy.Target, caller string, allowed []string, logger *zap.Logger) *gin.Engine {
 	t.Helper()
 	cc := &cluster.ClusterClient{Meta: cluster.ClusterMeta{Name: "c1", AllowedNamespaces: allowed}}
@@ -300,6 +348,7 @@ func aggregateRouter(t *testing.T, target requestpolicy.Target, caller string, a
 	newCappsHandler(t, nil, config.ObservabilityConfig{}).RegisterRoutes(group)
 	configmaps.New().RegisterRoutes(group)
 	secrets.New().RegisterRoutes(group)
+	imagebuilds.New().RegisterRoutes(group)
 	return r
 }
 
@@ -368,6 +417,8 @@ func aggregatePolicyJSON(t *testing.T, namespace string, bindings []authorizatio
 	require.NoError(t, err)
 	return string(payload)
 }
+
+var imageBuildGVK = schema.GroupVersionKind{Group: consts.ImageBuildAPIGroup, Version: consts.ImageBuildAPIVersion, Kind: consts.ImageBuildResourceKind}
 
 func aggregateClient(t *testing.T, funcs interceptor.Funcs, objects ...client.Object) client.Client {
 	t.Helper()

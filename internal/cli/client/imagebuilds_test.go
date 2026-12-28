@@ -68,8 +68,12 @@ func TestImageBuilds(t *testing.T) {
 	if err = c.Delete(ctx, "app"); err != nil {
 		t.Fatal(err)
 	}
+	all, err := ListAllImageBuilds(ctx, New(server.URL, "token", false), "cluster")
+	if err != nil || len(all.Items) != 1 {
+		t.Fatalf("ListAllImageBuilds = %v, %v", all, err)
+	}
 	base := "/api/v1/clusters/cluster/namespaces/team/imagebuilds"
-	want := []string{"GET " + base, "GET " + base + "/app", "POST " + base, "PUT " + base + "/app", "POST " + base + "/app/rebuild", "DELETE " + base + "/app"}
+	want := []string{"GET " + base, "GET " + base + "/app", "POST " + base, "PUT " + base + "/app", "POST " + base + "/app/rebuild", "DELETE " + base + "/app", "GET /api/v1/clusters/cluster/imagebuilds"}
 	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
 		t.Errorf("calls = %v, want %v", calls, want)
 	}

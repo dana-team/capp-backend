@@ -39,7 +39,21 @@ func (h *handler) target() (*client.ImageBuilds, error) {
 	return client.NewImageBuilds(h.state.Client, h.state.Cluster, h.state.Namespace), nil
 }
 func (h *handler) RegisterGetCommand(parent *cobra.Command) {
-	parent.AddCommand(&cobra.Command{Use: "imagebuilds [name]", Aliases: h.Aliases(), Short: "List or inspect ImageBuilds", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var allNamespaces bool
+	cmd := &cobra.Command{Use: "imagebuilds [name]", Aliases: h.Aliases(), Short: "List or inspect ImageBuilds", Long: "List or inspect ImageBuilds. Without a name and without --namespace, or with --all-namespaces, it lists the ImageBuilds of every namespace you can read.", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 && (allNamespaces || h.state.Namespace == "") {
+			if h.state.Cluster == "" {
+				return fmt.Errorf("--cluster is required (or set it in your context)")
+			}
+			list, err := client.ListAllImageBuilds(cmd.Context(), h.state.Client, h.state.Cluster)
+			if err != nil {
+				return err
+			}
+			return h.render(cmd.OutOrStdout(), list.Items, list)
+		}
+		if allNamespaces {
+			return fmt.Errorf("--all-namespaces cannot be combined with an ImageBuild name")
+		}
 		c, err := h.target()
 		if err != nil {
 			return err
@@ -56,7 +70,9 @@ func (h *handler) RegisterGetCommand(parent *cobra.Command) {
 			return err
 		}
 		return h.render(cmd.OutOrStdout(), list.Items, list)
-	}})
+	}}
+	cmd.Flags().BoolVarP(&allNamespaces, "all-namespaces", "A", false, "list across all namespaces")
+	parent.AddCommand(cmd)
 }
 func (h *handler) RegisterCreateCommand(parent *cobra.Command) { h.registerWrite(parent, false) }
 func (h *handler) RegisterUpdateCommand(parent *cobra.Command) { h.registerWrite(parent, true) }
@@ -154,6 +170,7 @@ func (h *handler) render(w io.Writer, items []api.Response, raw any) error {
 	}
 	cols := []output.Column[api.Response]{
 		{Header: "NAME", Value: func(r api.Response) string { return r.Name }},
+		{Header: "NAMESPACE", Value: func(r api.Response) string { return r.Namespace }},
 		{Header: "SOURCE", Value: func(r api.Response) string { return nested(r.Spec, "source", "git", "url") }},
 		{Header: "OUTPUT", Value: func(r api.Response) string { return nested(r.Spec, "output", "image") }},
 		{Header: "CONDITIONS", Value: func(r api.Response) string {
