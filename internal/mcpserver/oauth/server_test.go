@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	claudeCallback = "https://claude.ai/api/mcp/auth_callback"
-	verifierString = "dBjftJeZ4CVP-mJ92ZbD3E5jT6pXbBf7v3Xo1Yq2Zb0abcdefghij"
+	claudeCallback  = "https://claude.ai/api/mcp/auth_callback"
+	desktopCallback = "claude://claude.ai/mcp-auth-callback/sdk"
+	verifierString  = "dBjftJeZ4CVP-mJ92ZbD3E5jT6pXbBf7v3Xo1Yq2Zb0abcdefghij"
 )
 
 func challenge(v string) string {
@@ -147,11 +148,11 @@ func exchange(t *testing.T, ts *httptest.Server, form url.Values) (map[string]an
 	return out, resp.StatusCode
 }
 
-func codeFrom(t *testing.T, resp *http.Response) string {
+func codeFrom(t *testing.T, resp *http.Response, callback string) string {
 	t.Helper()
 	loc, err := url.Parse(resp.Header.Get("Location"))
 	require.NoError(t, err)
-	require.Equal(t, claudeCallback, loc.Scheme+"://"+loc.Host+loc.Path)
+	require.Equal(t, callback, loc.Scheme+"://"+loc.Host+loc.Path)
 	assert.Equal(t, "claude-state", loc.Query().Get("state"))
 	assert.Equal(t, "https://mcp.example.com", loc.Query().Get("iss"))
 	code := loc.Query().Get("code")
@@ -182,6 +183,9 @@ func TestRegisterRedirectAllowList(t *testing.T) {
 	ts := newTestServer(t, newFakeBackend(t, modeLDAP))
 	for uri, want := range map[string]int{
 		claudeCallback:                           http.StatusCreated,
+		desktopCallback:                          http.StatusCreated,
+		"claude://claude.ai/other":               http.StatusBadRequest,
+		"evil://claude.ai/mcp-auth-callback/sdk": http.StatusBadRequest,
 		"http://localhost:33418/callback":        http.StatusCreated,
 		"http://127.0.0.1:5000/cb":               http.StatusCreated,
 		"https://evil.example.com/cb":            http.StatusBadRequest,
@@ -216,7 +220,7 @@ func TestLDAPLoginFlow(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
-	code := codeFrom(t, resp)
+	code := codeFrom(t, resp, claudeCallback)
 	assert.Equal(t, "127.0.0.1", fb.lastXFF.Load(), "one address, the user's, is forwarded for the backend rate limit")
 
 	// A wrong verifier fails; the right one gets the backend's token and,
@@ -229,6 +233,29 @@ func TestLDAPLoginFlow(t *testing.T) {
 	assert.Equal(t, "Bearer", out["token_type"])
 	assert.NotContains(t, out, "refresh_token")
 	assert.InDelta(t, 900, out["expires_in"], 5)
+}
+
+// Claude Desktop's plugin runtime registers a claude:// callback, so the
+// browser must be sent back to that scheme.
+func TestDesktopCallbackLoginFlow(t *testing.T) {
+	ts := newTestServer(t, newFakeBackend(t, modeLDAP))
+	clientID, status := registerClient(t, ts, desktopCallback)
+	require.Equal(t, http.StatusCreated, status)
+
+	resp, err := http.Get(authorizeURL(ts, clientID, desktopCallback))
+	require.NoError(t, err)
+	page := readBody(t, resp)
+	require.Equal(t, http.StatusOK, resp.StatusCode, page)
+
+	resp, err = noRedirect.PostForm(ts.URL+"/oauth/login", url.Values{"request": {hiddenField(t, page)}, "username": {"alice"}, "password": {"pw"}})
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+	code := codeFrom(t, resp, desktopCallback)
+
+	out, status := exchange(t, ts, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {clientID}, "redirect_uri": {desktopCallback}, "code_verifier": {verifierString}})
+	require.Equal(t, http.StatusOK, status, out)
+	assert.Equal(t, "ldap-access", out["access_token"])
 }
 
 func TestOpenShiftLoginFlowAndRefresh(t *testing.T) {
@@ -265,7 +292,7 @@ func TestOpenShiftLoginFlowAndRefresh(t *testing.T) {
 
 	resp = callback("backend-state", true)
 	require.Equal(t, http.StatusFound, resp.StatusCode)
-	code := codeFrom(t, resp)
+	code := codeFrom(t, resp, claudeCallback)
 
 	out, status := exchange(t, ts, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {clientID}, "redirect_uri": {claudeCallback}, "code_verifier": {verifierString}})
 	require.Equal(t, http.StatusOK, status, out)
@@ -377,10 +404,13 @@ func TestRequireToken(t *testing.T) {
 func TestNewValidates(t *testing.T) {
 	base := Config{PublicURL: "https://mcp.example.com", Key: make([]byte, 32), BackendURL: "http://b"}
 	for name, mutate := range map[string]func(*Config){
-		"http public URL":   func(c *Config) { c.PublicURL = "http://mcp.example.com" },
-		"public URL path":   func(c *Config) { c.PublicURL = "https://mcp.example.com/x" },
-		"short key":         func(c *Config) { c.Key = make([]byte, 8) },
-		"http redirect URI": func(c *Config) { c.RedirectURIs = []string{"http://claude.ai/cb"} },
+		"http public URL":              func(c *Config) { c.PublicURL = "http://mcp.example.com" },
+		"public URL path":              func(c *Config) { c.PublicURL = "https://mcp.example.com/x" },
+		"short key":                    func(c *Config) { c.Key = make([]byte, 8) },
+		"http redirect URI":            func(c *Config) { c.RedirectURIs = []string{"http://claude.ai/cb"} },
+		"relative redirect URI":        func(c *Config) { c.RedirectURIs = []string{"/cb"} },
+		"redirect URI without a host":  func(c *Config) { c.RedirectURIs = []string{"claude:/cb"} },
+		"redirect URI with a fragment": func(c *Config) { c.RedirectURIs = []string{"claude://claude.ai/cb#x"} },
 	} {
 		cfg := base
 		mutate(&cfg)
@@ -388,7 +418,10 @@ func TestNewValidates(t *testing.T) {
 		require.Error(t, err, name)
 	}
 	_, err := New(base)
-	assert.NoError(t, err)
+	require.NoError(t, err)
+	base.RedirectURIs = []string{desktopCallback}
+	_, err = New(base)
+	assert.NoError(t, err, "a private-use scheme is a valid native app callback")
 }
 
 func readBody(t *testing.T, resp *http.Response) string {

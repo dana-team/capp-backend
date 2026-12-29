@@ -47,7 +47,7 @@ oauth:
 |---|---|---|
 | `publicURL` | `CAPP_MCP_PUBLIC_URL` | External base URL. Required for OAuth; with OAuth on, also enables `GET /plugin.zip` (without the key the route stays off and capp-mcp logs a warning, since the plugin could not sign in). |
 | `oauth.key` / `oauth.existingSecret` | `CAPP_MCP_OAUTH_KEY` | base64 of 32 bytes. Changing it signs everyone out. |
-| `oauth.redirectUris` | `CAPP_MCP_OAUTH_REDIRECT_URIS` | Exact https callbacks a client may register. Default: Claude's (`https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback`). Loopback http callbacks are always allowed. |
+| `oauth.redirectUris` | `CAPP_MCP_OAUTH_REDIRECT_URIS` | Exact callbacks a client may register, https or an app's own scheme. Default: Claude's (`https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback`) and Claude Desktop's (`claude://claude.ai/mcp-auth-callback/sdk`). A list set here replaces the default, so keep the entries you need. Loopback http callbacks are always allowed. |
 
 With OAuth on, `POST /mcp` answers 401 with a `WWW-Authenticate` challenge
 when the request has no token or one the backend refuses (checked with
