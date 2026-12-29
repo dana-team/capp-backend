@@ -18,8 +18,7 @@ func fullFunctionRequest() FunctionRequest {
 		Name:           "shop",
 		Labels:         map[string]string{"studio.rcs.dana.io/app": "shop"},
 		Pool:           "py",
-		Source:         FunctionSource{URL: "https://git.example/team/functions.git", Ref: "main", Path: "shop", Build: new(true)},
-		Entrypoint:     "main.handle",
+		Source:         FunctionSource{URL: "https://git.example/team/functions.git", Ref: "main", Path: "shop", Entrypoint: "main.handle", Build: new(true)},
 		TimeoutSeconds: new(30),
 		SecretVolumes: []SecretVolume{
 			{Name: "shop-db", SecretName: "shop-db", MountPath: "/secrets/ns1/shop-db"},
@@ -50,7 +49,7 @@ func TestConvertCoverage(t *testing.T) {
 	settings := testSettings()
 	code := testCode()
 
-	requireAllFieldsSet(t, req, nil)
+	requireAllFieldsSet(t, req, map[string]bool{"MovedEntrypoint": true})
 	requireAllFieldsSet(t, *req.Advanced, nil)
 	requireAllFieldsSet(t, req.Source, map[string]bool{"Commit": true})
 
@@ -68,7 +67,7 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, req.Labels, fn.Labels, "Labels not written by ToK8s")
 		assert.Equal(t, req.Pool, fn.Spec.Environment.Name, "Pool not written by ToK8s")
 		assert.Equal(t, "ns1", fn.Spec.Environment.Namespace)
-		assert.Equal(t, req.Entrypoint, fn.Spec.Package.FunctionName, "Entrypoint not written by ToK8s")
+		assert.Equal(t, req.Source.Entrypoint, fn.Spec.Package.FunctionName, "Entrypoint not written by ToK8s")
 		assert.Equal(t, 30, fn.Spec.FunctionTimeout, "TimeoutSeconds not written by ToK8s")
 		require.Len(t, fn.Spec.Secrets, 1, "SecretVolumes not written by ToK8s")
 		assert.Equal(t, "shop-db", fn.Spec.Secrets[0].Name)
@@ -98,7 +97,6 @@ func TestConvertCoverage(t *testing.T) {
 	t.Run("FromK8s", func(t *testing.T) {
 		assert.Equal(t, req.Name, resp.Name, "Name not read by FromK8s")
 		assert.Equal(t, req.Pool, resp.Pool, "Pool not read by FromK8s")
-		assert.Equal(t, req.Entrypoint, resp.Entrypoint, "Entrypoint not read by FromK8s")
 		assert.Equal(t, *req.TimeoutSeconds, resp.TimeoutSeconds, "TimeoutSeconds not read by FromK8s")
 		assert.Equal(t, req.SecretVolumes, resp.SecretVolumes, "SecretVolumes not read by FromK8s")
 		assert.Equal(t, req.ConfigMapVolumes, resp.ConfigMapVolumes, "ConfigMapVolumes not read by FromK8s")

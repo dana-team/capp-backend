@@ -88,8 +88,11 @@ func Validate(req FunctionRequest, namespace string, settings Settings) error {
 	if _, err := cfuncsource.CleanPath(req.Source.Path); err != nil {
 		return err
 	}
-	if len(req.Entrypoint) > maxEntrypointLength || strings.ContainsAny(req.Entrypoint, " \t\r\n") {
-		return fmt.Errorf("entrypoint must be at most %d characters with no white space", maxEntrypointLength)
+	if req.MovedEntrypoint != "" {
+		return errors.New("entrypoint has moved: send it as source.entrypoint")
+	}
+	if len(req.Source.Entrypoint) > maxEntrypointLength || strings.ContainsAny(req.Source.Entrypoint, " \t\r\n") {
+		return fmt.Errorf("source.entrypoint must be at most %d characters with no white space", maxEntrypointLength)
 	}
 	if req.TimeoutSeconds != nil {
 		if err := inRange("timeoutSeconds", *req.TimeoutSeconds, 1, settings.Functions.MaxTimeoutSeconds); err != nil {
@@ -377,7 +380,7 @@ func functionToK8s(req FunctionRequest, existing *fissionv1.Function, namespace 
 	fn.Spec.Environment = fissionv1.EnvironmentReference{Namespace: namespace, Name: req.Pool}
 	fn.Spec.Package.PackageRef.Namespace = namespace
 	fn.Spec.Package.PackageRef.Name = req.Name
-	fn.Spec.Package.FunctionName = req.Entrypoint
+	fn.Spec.Package.FunctionName = req.Source.Entrypoint
 
 	fn.Spec.Secrets = nil
 	for _, volume := range req.SecretVolumes {
@@ -555,7 +558,7 @@ func FromK8s(objects *Objects, routerURL string, settings Settings) FunctionResp
 		ResourceVersion: fn.ResourceVersion,
 		Labels:          fn.Labels,
 		Pool:            fn.Spec.Environment.Name,
-		Entrypoint:      fn.Spec.Package.FunctionName,
+		Source:          FunctionSource{Entrypoint: fn.Spec.Package.FunctionName},
 		TimeoutSeconds:  fn.Spec.FunctionTimeout,
 		Triggers:        triggersFromK8s(objects, routerURL),
 		Advanced:        advancedFromK8s(fn, objects.Package, settings),
@@ -585,12 +588,10 @@ func FromK8s(objects *Objects, routerURL string, settings Settings) FunctionResp
 		})
 	}
 	if pkg := objects.Package; pkg != nil {
-		resp.Source = FunctionSource{
-			URL:    pkg.Annotations[SourceURLAnnotation],
-			Ref:    pkg.Annotations[SourceRefAnnotation],
-			Path:   pkg.Annotations[SourcePathAnnotation],
-			Commit: pkg.Annotations[SourceCommitAnnotation],
-		}
+		resp.Source.URL = pkg.Annotations[SourceURLAnnotation]
+		resp.Source.Ref = pkg.Annotations[SourceRefAnnotation]
+		resp.Source.Path = pkg.Annotations[SourcePathAnnotation]
+		resp.Source.Commit = pkg.Annotations[SourceCommitAnnotation]
 		built := !pkg.Spec.Source.IsEmpty()
 		resp.Source.Build = &built
 		resp.Build = FunctionBuild{Status: string(pkg.Status.BuildStatus), Log: pkg.Status.BuildLog}
