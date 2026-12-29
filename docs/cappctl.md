@@ -468,6 +468,7 @@ cappctl create capps [flags]
 | `--scale-delay-seconds` | Delay before scaling down to zero                       |
 | `--container-name`      | Container name                                          |
 | `--container-port`      | Port the container listens on (Knative default `8080` if never set). Omitting it on update keeps the current port |
+| `--container-protocol`  | Protocol the container serves: `http1` (default) or `h2c`, which gRPC needs. Omitting it on update keeps the current protocol; `http1` turns `h2c` off |
 | `--env`                 | Environment variable `KEY=VALUE` (repeatable)           |
 | `--env-from`            | Inject every key of a ConfigMap or Secret as an environment variable: `configmap/<name>[:PREFIX]` or `secret/<name>[:PREFIX]` (repeatable). The last source wins on a repeated key, and `--env` wins over all of them. On update it replaces all sources, and `--env-from ""` removes them |
 | `--reload-on-bound-change` | Restart the Capp when a Secret or ConfigMap it uses (env, envFrom, volumes, imagePullSecrets) is updated through capp-backend. On update, `--reload-on-bound-change=false` turns it off; omitting the flag keeps the current setting |

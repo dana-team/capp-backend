@@ -20,6 +20,7 @@ import api "github.com/dana-team/capp-backend/pkg/api/capps"
 // package's dependencies; these aliases keep the handler code unchanged.
 type (
 	CappSize                  = api.CappSize
+	ContainerProtocol         = api.ContainerProtocol
 	ResourceQuantities        = api.ResourceQuantities
 	ResourceSpec              = api.ResourceSpec
 	EnvVarSource              = api.EnvVarSource
@@ -70,6 +71,9 @@ const (
 )
 
 const (
+	ContainerProtocolHTTP1 = api.ContainerProtocolHTTP1
+	ContainerProtocolH2C   = api.ContainerProtocolH2C
+
 	CappSizeSmall  = api.CappSizeSmall
 	CappSizeMedium = api.CappSizeMedium
 	CappSizeLarge  = api.CappSizeLarge

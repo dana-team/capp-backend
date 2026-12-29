@@ -34,6 +34,7 @@ the difference.
 | Image pull errors (`ErrImagePull`, `ImagePullBackOff`, manifest unknown, unauthorized) | Wrong tag, or private registry without credentials | Image reference; `imagePullSecrets` names exist (`secret_list`) |
 | Pods refused, `exceeded quota`, `forbidden` | Namespace quota too small for the size | `namespace_get` quota and used vs. the size from `capp_sizes` |
 | Container never ready, health or probe failures | App listens on another port or on `localhost` | `containerPort` vs. the app's real port |
+| gRPC calls fail although the Capp is ready | The container gets HTTP/1.1 | `containerProtocol` must be `h2c` |
 | Container exits or restarts repeatedly | Crash on start: missing env var, bad config, missing Secret key | Env and secret references against `secret_list` / `configmap_get` |
 | Revision missing, Secret or ConfigMap not found | A referenced object does not exist in the namespace | `secret_list`, `configmap_list` |
 | Ready but requests time out | Requests longer than the route timeout | `routeSpec.routeTimeoutSeconds` |

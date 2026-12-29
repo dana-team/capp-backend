@@ -18,6 +18,16 @@ import (
 
 type CappSize string
 
+// ContainerProtocol is the protocol traffic reaches the container with.
+type ContainerProtocol string
+
+const (
+	// ContainerProtocolHTTP1 is plain HTTP/1.1, the default.
+	ContainerProtocolHTTP1 ContainerProtocol = "http1"
+	// ContainerProtocolH2C is HTTP/2 without TLS, which gRPC needs.
+	ContainerProtocolH2C ContainerProtocol = "h2c"
+)
+
 const CappSizeSmall CappSize = "small"
 const CappSizeMedium CappSize = "medium"
 const CappSizeLarge CappSize = "large"
@@ -158,6 +168,10 @@ type CappRequest struct {
 	// traffic to it and sets the PORT env var. Optional, defaults to 8080.
 	// Omitting it on update keeps the current port.
 	ContainerPort *int32 `json:"containerPort,omitempty"`
+
+	// ContainerProtocol is http1 (the default) or h2c, which gRPC needs.
+	// Omitting it on update keeps the current protocol.
+	ContainerProtocol ContainerProtocol `json:"containerProtocol,omitempty"`
 
 	// CappSize is a high-level sizing abstraction that maps to specific resource requests/limits.
 	// Mutually exclusive with CustomResources.
@@ -311,20 +325,23 @@ type BareCappResponse struct {
 	Labels          map[string]string `json:"labels,omitempty"`
 	Annotations     map[string]string `json:"annotations,omitempty"`
 
-	ScaleSpec     ScaleSpec       `json:"scaleSpec,omitempty"`
-	State         string          `json:"state,omitempty"`
-	Image         string          `json:"image,omitempty"`
-	ContainerName string          `json:"containerName,omitempty"`
-	ImageUpdate   *ImageUpdate    `json:"imageUpdate,omitempty"`
-	ContainerPort *int32          `json:"containerPort,omitempty"`
-	Size          CappSize        `json:"size,omitempty"`
-	Resources     *ResourceSpec   `json:"resources,omitempty"`
-	Env           []EnvVar        `json:"env,omitempty"`
-	EnvFrom       []EnvFromSource `json:"envFrom,omitempty"`
-	VolumeMounts  []VolumeMount   `json:"volumeMounts,omitempty"`
-	RouteSpec     *RouteSpec      `json:"routeSpec,omitempty"`
-	LogSpec       *LogSpec        `json:"logSpec,omitempty"`
-	NFSVolumes    []NFSVolume     `json:"nfsVolumes,omitempty"`
+	ScaleSpec     ScaleSpec    `json:"scaleSpec,omitempty"`
+	State         string       `json:"state,omitempty"`
+	Image         string       `json:"image,omitempty"`
+	ContainerName string       `json:"containerName,omitempty"`
+	ImageUpdate   *ImageUpdate `json:"imageUpdate,omitempty"`
+	ContainerPort *int32       `json:"containerPort,omitempty"`
+	// ContainerProtocol is http1 when the Capp doesn't set one.
+	ContainerProtocol ContainerProtocol `json:"containerProtocol,omitempty"`
+
+	Size         CappSize        `json:"size,omitempty"`
+	Resources    *ResourceSpec   `json:"resources,omitempty"`
+	Env          []EnvVar        `json:"env,omitempty"`
+	EnvFrom      []EnvFromSource `json:"envFrom,omitempty"`
+	VolumeMounts []VolumeMount   `json:"volumeMounts,omitempty"`
+	RouteSpec    *RouteSpec      `json:"routeSpec,omitempty"`
+	LogSpec      *LogSpec        `json:"logSpec,omitempty"`
+	NFSVolumes   []NFSVolume     `json:"nfsVolumes,omitempty"`
 
 	SecretVolumes               []SecretVolume    `json:"secretVolumes,omitempty"`
 	ConfigMapVolumes            []ConfigMapVolume `json:"configMapVolumes,omitempty"`

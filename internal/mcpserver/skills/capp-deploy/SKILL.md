@@ -25,6 +25,8 @@ Ask the user for anything you cannot infer. Do not invent values.
 - **Image**: a full reference with a tag or digest, not `latest`.
 - **Port** (`containerPort`): the port the app listens on. Knative's default
   is 8080. 8008, 8012, 8013, 8022, 9090 and 9091 are reserved and rejected.
+- **Protocol** (`containerProtocol`): `h2c` for a gRPC server, otherwise leave
+  it out.
 - **Size**: call `capp_sizes` and pick `small`, `medium` or `large`. Use
   `customResources` only when no preset fits. Set one or the other, never both.
 - **Environment**: plain values in `env`. Anything secret goes through a
@@ -59,7 +61,8 @@ is kept when left out and cleared by an empty list. So:
 
 1. `capp_get` the Capp.
 2. Build the update from that response: keep every field a create accepts
-   (`name`, `image`, `containerName`, `containerPort`, `size`, `scaleSpec`,
+   (`name`, `image`, `containerName`, `containerPort`,
+   `containerProtocol`, `size`, `scaleSpec`,
    `state`, `env`, `envFrom`, `volumeMounts`, `routeSpec`, `logSpec`, `nfsVolumes`,
    `secretVolumes`, `configMapVolumes`, `imagePullSecrets`,
    `reloadOnBoundResourceChange`) and drop the read-only ones (`status`,
