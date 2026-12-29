@@ -1091,10 +1091,24 @@ components:
       example:
         studio.rcs.dana.io/app: tickets
 
+    ClientAnnotations:
+      type: object
+      additionalProperties:
+        type: string
+      description: |
+        Client annotations use the `studio.rcs.dana.io/` prefix or the exact key
+        `build.shipwright.io/referenced.secret`. On update, omitting annotations
+        preserves them; sending an object replaces client-owned annotations, and
+        an empty object removes them. Other annotations are preserved.
+      example:
+        studio.rcs.dana.io/description: Application settings
+
     ConfigMapRequest:
       type: object
       required: [name]
       properties:
+        annotations:
+          $ref: '#/components/schemas/ClientAnnotations'
         labels:
           $ref: '#/components/schemas/ClientLabels'
         name:
@@ -1110,6 +1124,8 @@ components:
     ConfigMapUpdateRequest:
       type: object
       properties:
+        annotations:
+          $ref: '#/components/schemas/ClientAnnotations'
         labels:
           $ref: '#/components/schemas/ClientLabels'
         data:
@@ -1196,6 +1212,8 @@ components:
       type: object
       required: [name]
       properties:
+        annotations:
+          $ref: '#/components/schemas/ClientAnnotations'
         labels:
           $ref: '#/components/schemas/ClientLabels'
         name:
@@ -1211,12 +1229,13 @@ components:
             type: string
           description: Plain-text key-value pairs. The server handles base64 encoding.
           example:
-            username: admin
-            password: s3cr3t
+            key: example-value
 
     SecretUpdateRequest:
       type: object
       properties:
+        annotations:
+          $ref: '#/components/schemas/ClientAnnotations'
         labels:
           $ref: '#/components/schemas/ClientLabels'
         data:
@@ -1225,8 +1244,7 @@ components:
             type: string
           description: Plain-text key-value pairs to replace the secret's data with.
           example:
-            username: admin
-            password: new-s3cr3t
+            key: updated-example-value
 
     SecretResponse:
       type: object
@@ -1261,8 +1279,7 @@ components:
             type: string
           description: Base64-decoded key-value pairs.
           example:
-            username: admin
-            password: s3cr3t
+            key: example-value
         warnings:
           type: array
           description: Side effects that failed although the request succeeded, such as recording the desired state.

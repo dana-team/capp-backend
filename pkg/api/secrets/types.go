@@ -21,6 +21,10 @@ type SecretRequest struct {
 
 	// Labels are the client's labels, under common.ClientLabelPrefixes only.
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// Annotations may use common.ClientLabelPrefixes or build.shipwright.io/referenced.secret.
+	// Omitted on update preserves client annotations; an empty map removes them.
+	Annotations map[string]string `json:"annotations,omitempty"`
 }
 
 type SecretUpdateRequest struct {
@@ -31,6 +35,10 @@ type SecretUpdateRequest struct {
 	// Omitted, the object's labels are kept; sent, they replace the client's
 	// labels (an empty object removes them).
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// Annotations may use common.ClientLabelPrefixes or build.shipwright.io/referenced.secret.
+	// Omitted on update preserves client annotations; an empty map removes them.
+	Annotations map[string]string `json:"annotations,omitzero"`
 }
 
 type SecretResponse struct {

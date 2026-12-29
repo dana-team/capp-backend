@@ -14,6 +14,7 @@ import (
 
 	"github.com/dana-team/capp-backend/internal/apierrors"
 	"github.com/dana-team/capp-backend/internal/desiredstate"
+	"github.com/dana-team/capp-backend/internal/resources/clientannotations"
 	"github.com/dana-team/capp-backend/internal/resources/clientlabels"
 	"github.com/dana-team/capp-backend/internal/resources/consts"
 	"github.com/dana-team/capp-backend/internal/resources/listfilter"
@@ -220,6 +221,10 @@ func (h *Handler) create(c *gin.Context) {
 		apierrors.Respond(c, apierrors.NewBadRequest(err.Error()))
 		return
 	}
+	if err := clientannotations.Validate(req.Annotations); err != nil {
+		apierrors.Respond(c, apierrors.NewBadRequest(err.Error()))
+		return
+	}
 
 	secretType := corev1.SecretType(req.Type)
 	if secretType == "" {
@@ -233,8 +238,9 @@ func (h *Handler) create(c *gin.Context) {
 
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      req.Name,
-			Namespace: namespace,
+			Name:        req.Name,
+			Namespace:   namespace,
+			Annotations: clientannotations.Apply(nil, req.Annotations),
 			Labels: clientlabels.Apply(map[string]string{
 				consts.ManagedLabelKey: consts.ManagedLabelValue,
 			}, req.Labels),
@@ -297,6 +303,10 @@ func (h *Handler) update(c *gin.Context) {
 		apierrors.Respond(c, apierrors.NewBadRequest(err.Error()))
 		return
 	}
+	if err := clientannotations.Validate(req.Annotations); err != nil {
+		apierrors.Respond(c, apierrors.NewBadRequest(err.Error()))
+		return
+	}
 
 	secret := &corev1.Secret{}
 	if err := k8s.Get(c.Request.Context(), client.ObjectKey{Namespace: namespace, Name: name}, secret); err != nil {
@@ -323,9 +333,11 @@ func (h *Handler) update(c *gin.Context) {
 	// Skip the write when nothing changed so the resourceVersion, which keys
 	// Capp restarts, stays the same.
 	labels := clientlabels.Apply(secret.Labels, req.Labels)
-	if reverted || !maps.EqualFunc(secret.Data, data, bytes.Equal) || !maps.Equal(secret.Labels, labels) {
+	annotations := clientannotations.Apply(secret.Annotations, req.Annotations)
+	if reverted || !maps.EqualFunc(secret.Data, data, bytes.Equal) || !maps.Equal(secret.Labels, labels) || !maps.Equal(secret.Annotations, annotations) {
 		secret.Data = data
 		secret.Labels = labels
+		secret.Annotations = annotations
 		if err := k8s.Update(c.Request.Context(), secret); err != nil {
 			apierrors.Respond(c, err)
 			return
