@@ -150,7 +150,7 @@ func newServer(
 	}
 
 	// ── Observability endpoints (no auth required) ────────────────────────────
-	engine.GET("/healthz", healthz)
+	engine.GET("/healthz", healthz(version))
 	engine.GET("/readyz", readyz(clusterMgr, authorization))
 
 	if cfg.Metrics.Enabled {
@@ -304,9 +304,13 @@ func (s *Server) Stop(ctx context.Context) error {
 
 // ── Built-in handlers ─────────────────────────────────────────────────────────
 
+const versionJSONKey = "version"
+
 // healthz is the liveness probe. Always returns 200 if the process is alive.
-func healthz(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+func healthz(version string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok", versionJSONKey: version})
+	}
 }
 
 // readyz requires a healthy target and, in backend-policy mode, completed

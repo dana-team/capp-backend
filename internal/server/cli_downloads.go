@@ -48,7 +48,7 @@ func cliDownloadsWithTransport(version, baseURL string, transport http.RoundTrip
 		}
 		downloads := []cliDownload{}
 		if baseURL == "" || !semver.IsValid(version) {
-			c.JSON(http.StatusOK, gin.H{"version": version, "downloads": downloads})
+			c.JSON(http.StatusOK, gin.H{versionJSONKey: version, "downloads": downloads})
 			return
 		}
 		base, err := url.Parse(baseURL)
@@ -122,6 +122,6 @@ func cliDownloadsWithTransport(version, baseURL string, transport http.RoundTrip
 			}
 			downloads = append(downloads, cliDownload{OS: asset.os, Arch: "amd64", URL: link, SHA256: checksum})
 		}
-		c.JSON(http.StatusOK, gin.H{"version": version, "downloads": downloads})
+		c.JSON(http.StatusOK, gin.H{versionJSONKey: version, "downloads": downloads})
 	}
 }
