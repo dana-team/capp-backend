@@ -5731,7 +5731,7 @@ paths:
           description: Process is alive.
           content:
             application/json:
-              example: {"status": "ok"}
+              example: {"status": "ok", "version": "v0.6.2"}
 
   /readyz:
     get:

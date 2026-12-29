@@ -18,6 +18,17 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 )
 
+func TestHealthz(t *testing.T) {
+	cfg := &config.Config{Auth: config.AuthConfig{Mode: config.AuthModePassthrough}}
+	s, err := New(cfg, "v0.6.2", &testutil.MockAuthManager{}, &testutil.MockClusterManager{}, &resources.Registry{}, zap.NewNop())
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	s.httpServer.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"status":"ok","version":"v0.6.2"}`, w.Body.String())
+}
+
 // TestNewWarnsOutdatedKnownClients checks the server wiring for every client
 // in clientversion.Known: the warning reaches the client on every response,
 // including requests the rate limiter rejects, and the outdated-client
