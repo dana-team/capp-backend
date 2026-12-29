@@ -3,6 +3,7 @@ config:
   clusters:
     - name: test
       cfuncRouterURL: https://fn.example.internal
+      cfuncQueueKinds: [kafka]
       credential:
         inline:
           apiServer: https://example.com

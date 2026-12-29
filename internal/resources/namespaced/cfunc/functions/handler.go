@@ -64,6 +64,8 @@ type Handler struct {
 	settings   Settings
 	fetcher    CodeFetcher
 	routerURLs map[string]string
+	// kinds holds the enabled queue kinds by cluster name.
+	kinds      map[string][]string
 	testClient *http.Client
 }
 
@@ -76,7 +78,9 @@ func New(cfg config.CfuncConfig, clusters []config.ClusterConfig) (*Handler, err
 		return nil, err
 	}
 	routerURLs := make(map[string]string, len(clusters))
+	kinds := make(map[string][]string, len(clusters))
 	for _, cluster := range clusters {
+		kinds[cluster.Name] = cluster.CfuncQueueKinds
 		if cluster.CfuncRouterURL != "" {
 			routerURLs[cluster.Name] = cluster.CfuncRouterURL
 		}
@@ -85,6 +89,7 @@ func New(cfg config.CfuncConfig, clusters []config.ClusterConfig) (*Handler, err
 		settings:   Settings{Functions: cfg.Functions, AllowCustomBuild: cfg.AllowCustomBuild},
 		fetcher:    fetcher,
 		routerURLs: routerURLs,
+		kinds:      kinds,
 		testClient: newTestClient(),
 	}, nil
 }
@@ -96,6 +101,9 @@ func (h *Handler) Name() string { return "cfuncfunctions" }
 func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 	// Cluster-scoped list (all namespaces).
 	rg.GET("/cfunc/functions", h.listAll)
+
+	// Broker types a queue trigger can use on the cluster.
+	rg.GET("/cfunc/queuekinds", h.queueKinds)
 
 	// Namespace-scoped operations.
 	ns := rg.Group("/namespaces/:namespace/cfunc/functions")

@@ -146,9 +146,20 @@ type SizeListResponse struct {
 
 // Trigger types of a function.
 const (
-	TriggerTypeHTTP = "http"
-	TriggerTypeCron = "cron"
+	TriggerTypeHTTP  = "http"
+	TriggerTypeCron  = "cron"
+	TriggerTypeQueue = "queue"
 )
+
+// QueueKindKafka is the Kafka broker type of a queue trigger.
+const QueueKindKafka = "kafka"
+
+// QueueKinds returns every broker type this version knows. A cluster serves
+// the ones its configuration enables.
+func QueueKinds() []string { return []string{QueueKindKafka} }
+
+// DefaultQueueMaxRetries is the maxRetries of a queue trigger that names none.
+const DefaultQueueMaxRetries = 3
 
 // FunctionSource names the code of a function in a git repository.
 type FunctionSource struct {
@@ -180,7 +191,7 @@ type FunctionTrigger struct {
 	// Name identifies the trigger inside its function.
 	Name string `json:"name"`
 
-	// Type is "http" or "cron".
+	// Type is "http", "cron" or "queue".
 	Type string `json:"type"`
 
 	// Path is the URL path of an http trigger below the prefix
@@ -196,6 +207,10 @@ type FunctionTrigger struct {
 	// seconds first, or a descriptor such as "@hourly" or "@every 5m".
 	Schedule string `json:"schedule,omitempty"`
 
+	// Queue holds the settings of a queue trigger. Set exactly when Type is
+	// "queue".
+	Queue *QueueTrigger `json:"queue,omitempty"`
+
 	// FullPath is the path the router serves for an http trigger. Response only.
 	FullPath string `json:"fullPath,omitempty"`
 
@@ -209,6 +224,84 @@ type FunctionTrigger struct {
 
 	// Message explains Status when the trigger is not ready. Response only.
 	Message string `json:"message,omitempty"`
+}
+
+// QueueTrigger calls the function for each message of a topic. The fields here
+// are shared by every broker type; the block named after Kind holds the rest.
+// A pointer tells a value of 0 from one the request leaves out.
+type QueueTrigger struct {
+	// Kind is the broker type, one of the cluster's queuekinds.
+	Kind string `json:"kind"`
+
+	// Topic is the topic the messages are read from.
+	Topic string `json:"topic"`
+
+	// ErrorTopic receives a message that failed every try. Optional; without
+	// it such a message is dropped.
+	ErrorTopic string `json:"errorTopic,omitempty"`
+
+	// ResponseTopic receives the function's response. Optional.
+	ResponseTopic string `json:"responseTopic,omitempty"`
+
+	// ContentType is the Content-Type of the call. Defaults to
+	// application/json.
+	ContentType string `json:"contentType,omitempty"`
+
+	// MaxRetries is how many times a failed message is tried again, with no
+	// wait in between. Defaults to DefaultQueueMaxRetries.
+	MaxRetries *int `json:"maxRetries,omitempty"`
+
+	// Secret names the credentials Secret in the function's namespace.
+	// Optional; without it the connection has no login and no TLS.
+	Secret string `json:"secret,omitempty"`
+
+	// MinReplicas is the lowest number of connector pods; 0 lets the
+	// connector scale to zero. Defaults to 1.
+	MinReplicas *int `json:"minReplicas,omitempty"`
+
+	// MaxReplicas is the highest number of connector pods. Defaults to the
+	// backend's maximum, which it must not exceed.
+	MaxReplicas *int `json:"maxReplicas,omitempty"`
+
+	// PollingIntervalSeconds is how often the backlog is measured. Defaults
+	// to 30.
+	PollingIntervalSeconds *int `json:"pollingIntervalSeconds,omitempty"`
+
+	// CooldownPeriodSeconds is how long the topic must be idle before the
+	// connector scales to zero. Defaults to 300.
+	CooldownPeriodSeconds *int `json:"cooldownPeriodSeconds,omitempty"`
+
+	// Resources of each connector pod. Defaults to the backend's values.
+	Resources *ResourceSpec `json:"resources,omitempty"`
+
+	// Kafka holds the Kafka settings. Set exactly when Kind is "kafka".
+	Kafka *KafkaQueue `json:"kafka,omitempty"`
+}
+
+// KafkaQueue holds the settings of a queue trigger that only Kafka has.
+type KafkaQueue struct {
+	// BootstrapServers are the broker addresses, each as host:port.
+	BootstrapServers []string `json:"bootstrapServers"`
+
+	// ConsumerGroup is the group that remembers which messages were read.
+	// Defaults to <cluster>.<namespace>.<function>.<trigger>. The last three
+	// names cannot contain a dot, so two triggers never share a default.
+	ConsumerGroup string `json:"consumerGroup,omitempty"`
+
+	// OffsetResetPolicy says where a group with no saved position starts:
+	// "earliest" or "latest". Defaults to earliest.
+	OffsetResetPolicy string `json:"offsetResetPolicy,omitempty"`
+
+	// LagThreshold is the number of waiting messages per connector pod that
+	// the connector is scaled for. Defaults to 10.
+	LagThreshold *int `json:"lagThreshold,omitempty"`
+}
+
+// QueueKindListResponse is the response body of
+// GET /api/v1/clusters/:cluster/cfunc/queuekinds.
+type QueueKindListResponse struct {
+	Items []string `json:"items"`
+	Total int      `json:"total"`
 }
 
 // FunctionAdvanced holds the execution settings most functions leave alone.
