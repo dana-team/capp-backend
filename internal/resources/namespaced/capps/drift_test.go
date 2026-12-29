@@ -26,6 +26,9 @@ func fullCappRequest() CappRequest {
 		Image:         "nginx:1.25",
 		ContainerName: "web",
 		ContainerPort: &port,
+
+		ContainerProtocol: ContainerProtocolH2C,
+
 		CustomResources: &ResourceSpec{
 			Requests: &ResourceQuantities{CPU: "100m", Memory: "128Mi"},
 			Limits:   &ResourceQuantities{CPU: "200m", Memory: "256Mi"},
@@ -95,6 +98,7 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, req.ContainerName, c.Name, "ContainerName not written by ToK8s")
 		require.Len(t, c.Ports, 1, "ContainerPort not written by ToK8s")
 		assert.Equal(t, *req.ContainerPort, c.Ports[0].ContainerPort, "ContainerPort not written by ToK8s")
+		assert.Equal(t, "h2c", c.Ports[0].Name, "ContainerProtocol not written by ToK8s")
 		assert.Equal(t, req.ScaleSpec.Metric, capp.Spec.ScaleSpec.Metric, "ScaleSpec.Metric not written by ToK8s")
 		assert.Equal(t, req.ScaleSpec.MinReplicas, capp.Spec.ScaleSpec.MinReplicas, "ScaleSpec.MinReplicas not written by ToK8s")
 		assert.Equal(t, req.ScaleSpec.MaxReplicas, capp.Spec.ScaleSpec.MaxReplicas, "ScaleSpec.MaxReplicas not written by ToK8s")
@@ -135,6 +139,7 @@ func TestConvertCoverage(t *testing.T) {
 		assert.Equal(t, req.Image, resp.Image, "Image not read by FromK8s")
 		assert.Equal(t, req.ContainerName, resp.ContainerName, "ContainerName not read by FromK8s")
 		assert.Equal(t, req.ContainerPort, resp.ContainerPort, "ContainerPort not read by FromK8s")
+		assert.Equal(t, req.ContainerProtocol, resp.ContainerProtocol, "ContainerProtocol not read by FromK8s")
 		assert.Equal(t, req.ScaleSpec, resp.ScaleSpec, "ScaleSpec not read by FromK8s")
 		assert.Equal(t, req.RouteSpec.Hostname, resp.RouteSpec.Hostname, "RouteSpec.Hostname not read by FromK8s")
 		assert.Equal(t, req.RouteSpec.TLSEnabled, resp.RouteSpec.TLSEnabled, "RouteSpec.TLSEnabled not read by FromK8s")

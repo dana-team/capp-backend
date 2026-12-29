@@ -175,6 +175,8 @@ List fields are full-replace on update (`PUT`): `env`, `volumeMounts`, `secretVo
 
 `containerPort` (`*int32`) is likewise kept when omitted on `PUT`, so clients that predate the field don't reset an app to Knative's default 8080. It maps to the first container's single `ports` entry; changing the number keeps that entry's name (e.g. `h2c`) and protocol. `ToK8s` rejects ports outside 1–65535 and Knative's reserved queue-proxy/profiling ports, because the operator webhook does not check them.
 
+`containerProtocol` (`http1` or `h2c`) is the name of that `ports` entry, which is how Knative picks the protocol; gRPC needs `h2c`. Omitting it on `PUT` keeps the current one, `http1` clears `h2c` and leaves any other port as it is (a renamed port is a new revision), and `h2c` without a port writes 8080. Responses always carry it.
+
 ### Configuration
 
 Loaded from YAML file (`--config` flag) + environment variable overrides with `CAPP_` prefix and `_` separators (e.g., `CAPP_AUTH_MODE=openshift`). Priority: env vars > YAML > code defaults.

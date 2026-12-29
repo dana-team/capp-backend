@@ -175,6 +175,7 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 		scaleDelaySeconds int
 		containerName     string
 		containerPort     int32
+		containerProtocol string
 		envPairs          []string
 		envFrom           []string
 		cpuRequest        string
@@ -266,6 +267,7 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 			if cmd.Flags().Changed(containerPortFlag) {
 				req.ContainerPort = &containerPort
 			}
+			req.ContainerProtocol = apitypes.ContainerProtocol(containerProtocol)
 			if hasCustom {
 				req.CustomResources = buildCustomResources(cpuRequest, cpuLimit, memoryRequest, memoryLimit)
 			}
@@ -306,6 +308,7 @@ func (h *handler) RegisterCreateCommand(parent *cobra.Command) {
 	cmd.Flags().IntVar(&scaleDelaySeconds, "scale-delay-seconds", 0, "delay before scaling down to zero (unset if not passed)")
 	cmd.Flags().StringVar(&containerName, "container-name", "", "container name")
 	addContainerPortFlag(cmd, &containerPort)
+	addContainerProtocolFlag(cmd, &containerProtocol)
 	cmd.Flags().StringArrayVar(&envPairs, "env", nil, "environment variable KEY=VALUE (repeatable)")
 	addEnvFromFlag(cmd, &envFrom, "repeatable")
 	cmd.Flags().StringVar(&size, "size", "", fmt.Sprintf("Capp size available values: %s, %s, %s (mutually exclusive with custom resource flags)", apitypes.CappSizeSmall, apitypes.CappSizeMedium, apitypes.CappSizeLarge))
@@ -333,6 +336,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 		scaleDelaySeconds int
 		containerName     string
 		containerPort     int32
+		containerProtocol string
 		envPairs          []string
 		envFrom           []string
 		cpuRequest        string
@@ -391,23 +395,24 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 
 			// Seed request from current state to preserve all fields.
 			req := apitypes.CappRequest{
-				Name:             cappName,
-				Image:            current.Image,
-				ImageUpdate:      current.ImageUpdate,
-				ScaleSpec:        current.ScaleSpec,
-				State:            current.State,
-				ContainerName:    current.ContainerName,
-				ContainerPort:    current.ContainerPort,
-				Size:             current.Size,
-				Env:              current.Env,
-				EnvFrom:          current.EnvFrom,
-				VolumeMounts:     current.VolumeMounts,
-				RouteSpec:        current.RouteSpec,
-				LogSpec:          current.LogSpec,
-				NFSVolumes:       current.NFSVolumes,
-				SecretVolumes:    current.SecretVolumes,
-				ConfigMapVolumes: current.ConfigMapVolumes,
-				ImagePullSecrets: current.ImagePullSecrets,
+				Name:              cappName,
+				Image:             current.Image,
+				ImageUpdate:       current.ImageUpdate,
+				ScaleSpec:         current.ScaleSpec,
+				State:             current.State,
+				ContainerName:     current.ContainerName,
+				ContainerPort:     current.ContainerPort,
+				ContainerProtocol: current.ContainerProtocol,
+				Size:              current.Size,
+				Env:               current.Env,
+				EnvFrom:           current.EnvFrom,
+				VolumeMounts:      current.VolumeMounts,
+				RouteSpec:         current.RouteSpec,
+				LogSpec:           current.LogSpec,
+				NFSVolumes:        current.NFSVolumes,
+				SecretVolumes:     current.SecretVolumes,
+				ConfigMapVolumes:  current.ConfigMapVolumes,
+				ImagePullSecrets:  current.ImagePullSecrets,
 
 				ReloadOnBoundResourceChange: current.ReloadOnBoundResourceChange,
 			}
@@ -424,7 +429,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 				scaleDelaySeconds: scaleDelaySeconds,
 			})
 			if err := applyContainerFlags(cmd, &req, containerFlagValues{
-				containerName: containerName, containerPort: containerPort,
+				containerName: containerName, containerPort: containerPort, containerProtocol: containerProtocol,
 				envPairs: envPairs, envFrom: envFrom, reloadOnChange: reloadOnChange,
 			}); err != nil {
 				return err
@@ -465,6 +470,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 	cmd.Flags().IntVar(&scaleDelaySeconds, "scale-delay-seconds", 0, "delay before scaling down to zero")
 	cmd.Flags().StringVar(&containerName, "container-name", "", "container name")
 	addContainerPortFlag(cmd, &containerPort)
+	addContainerProtocolFlag(cmd, &containerProtocol)
 	cmd.Flags().StringArrayVar(&envPairs, "env", nil, "environment variable KEY=VALUE (replaces all env vars)")
 	addEnvFromFlag(cmd, &envFrom, "replaces all sources; an empty value removes them")
 	cmd.Flags().StringVar(&size, "size", "", fmt.Sprintf("Capp size, available values: %s, %s, %s (mutually exclusive with custom resource flags)", apitypes.CappSizeSmall, apitypes.CappSizeMedium, apitypes.CappSizeLarge))
@@ -535,11 +541,12 @@ func applyScalingFlags(cmd *cobra.Command, req *apitypes.CappRequest, values sca
 }
 
 type containerFlagValues struct {
-	containerName  string
-	containerPort  int32
-	envPairs       []string
-	envFrom        []string
-	reloadOnChange bool
+	containerName     string
+	containerPort     int32
+	containerProtocol string
+	envPairs          []string
+	envFrom           []string
+	reloadOnChange    bool
 }
 
 func applyContainerFlags(cmd *cobra.Command, req *apitypes.CappRequest, values containerFlagValues) error {
@@ -548,6 +555,9 @@ func applyContainerFlags(cmd *cobra.Command, req *apitypes.CappRequest, values c
 	}
 	if cmd.Flags().Changed(containerPortFlag) {
 		req.ContainerPort = &values.containerPort
+	}
+	if cmd.Flags().Changed(containerProtocolFlag) {
+		req.ContainerProtocol = apitypes.ContainerProtocol(values.containerProtocol)
 	}
 	if cmd.Flags().Changed(reloadOnChangeFlag) {
 		req.ReloadOnBoundResourceChange = values.reloadOnChange
@@ -782,6 +792,14 @@ const containerPortFlag = "container-port"
 func addContainerPortFlag(cmd *cobra.Command, v *int32) {
 	cmd.Flags().Int32Var(v, containerPortFlag, 0,
 		"port the container listens on (Knative default 8080 if never set)")
+}
+
+// containerProtocolFlag is the create/update flag for containerProtocol.
+const containerProtocolFlag = "container-protocol"
+
+func addContainerProtocolFlag(cmd *cobra.Command, v *string) {
+	cmd.Flags().StringVar(v, containerProtocolFlag, "",
+		"protocol the container serves: http1|h2c (http1 if never set; gRPC needs h2c)")
 }
 
 // reloadOnChangeFlag is the create/update flag for reloadOnBoundResourceChange.

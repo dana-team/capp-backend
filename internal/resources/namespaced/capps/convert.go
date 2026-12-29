@@ -110,6 +110,9 @@ func ToK8s(req CappRequest, existing *cappv1alpha1.Capp, namespace string, sizes
 		port.ContainerPort = *req.ContainerPort
 		container.Ports = []corev1.ContainerPort{port}
 	}
+	if err := setContainerProtocol(&container, req.ContainerProtocol); err != nil {
+		return nil, err
+	}
 
 	if err := setEnv(&container, req); err != nil {
 		return nil, err
@@ -459,6 +462,7 @@ func BareFromK8s(meta metav1.ObjectMeta, spec cappv1alpha1.CappSpec, sizes confi
 			port := c.Ports[0].ContainerPort
 			resp.ContainerPort = &port
 		}
+		resp.ContainerProtocol = containerProtocolFromK8s(c.Ports)
 		if s := sizeFromResources(c.Resources, sizes); s != "" {
 			resp.Size = CappSize(s)
 		}
@@ -711,6 +715,45 @@ func imagePullSecretsToK8s(names []string) ([]corev1.LocalObjectReference, error
 	}
 	return refs, nil
 }
+
+// setContainerProtocol sets the name of the container's port, which is how
+// Knative picks the protocol. An omitted protocol is kept.
+func setContainerProtocol(container *corev1.Container, protocol ContainerProtocol) error {
+	switch protocol {
+	case "":
+		return nil
+	case ContainerProtocolHTTP1:
+		// Only h2c is cleared: any other change would start a new revision for nothing.
+		if containerProtocolFromK8s(container.Ports) != ContainerProtocolH2C {
+			return nil
+		}
+		port := container.Ports[0]
+		port.Name = ""
+		container.Ports = []corev1.ContainerPort{port}
+		return nil
+	case ContainerProtocolH2C:
+		port := corev1.ContainerPort{ContainerPort: defaultContainerPort}
+		if len(container.Ports) > 0 {
+			port = container.Ports[0]
+		}
+		port.Name = string(ContainerProtocolH2C)
+		container.Ports = []corev1.ContainerPort{port}
+		return nil
+	default:
+		return fmt.Errorf("containerProtocol: %q is not supported, must be %q or %q", protocol, ContainerProtocolHTTP1, ContainerProtocolH2C)
+	}
+}
+
+func containerProtocolFromK8s(ports []corev1.ContainerPort) ContainerProtocol {
+	if len(ports) > 0 && ports[0].Name == string(ContainerProtocolH2C) {
+		return ContainerProtocolH2C
+	}
+	return ContainerProtocolHTTP1
+}
+
+// defaultContainerPort is Knative's default, written when h2c is asked for
+// without a port, because a port entry needs a number.
+const defaultContainerPort = 8080
 
 // reservedContainerPorts are the queue-proxy and profiling ports Knative
 // rejects on the user container.

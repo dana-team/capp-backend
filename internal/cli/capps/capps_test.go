@@ -109,6 +109,53 @@ func TestCreate_ContainerPort(t *testing.T) {
 	}
 }
 
+func TestCreate_ContainerProtocol(t *testing.T) {
+	var received apitypes.CappRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&received))
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(apitypes.CappResponse{Name: received.Name}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	cmd, _ := newCreateCmd(t, srv.URL, "c1", "ns1")
+	cmd.SetArgs([]string{"capps", "--name", "my-app", "--image", "img:latest", "--container-protocol", "h2c"})
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, apitypes.ContainerProtocolH2C, received.ContainerProtocol)
+}
+
+func TestUpdate_ContainerProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want apitypes.ContainerProtocol
+	}{
+		{"set", []string{"--container-protocol", "http1"}, apitypes.ContainerProtocolHTTP1},
+		{"omitted keeps the current one", []string{"--image", "img:v2"}, apitypes.ContainerProtocolH2C},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var received apitypes.CappRequest
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodGet {
+					json.NewEncoder(w).Encode(apitypes.CappResponse{ //nolint:errcheck
+						Name: "my-app", Image: "img:v1", ContainerProtocol: apitypes.ContainerProtocolH2C,
+					})
+					return
+				}
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&received))
+				json.NewEncoder(w).Encode(apitypes.CappResponse{Name: "my-app"}) //nolint:errcheck
+			}))
+			defer srv.Close()
+
+			cmd, _ := newUpdateCmd(t, srv.URL, "c1", "ns1")
+			cmd.SetArgs(append([]string{"capps", "my-app"}, tc.args...))
+			require.NoError(t, cmd.Execute())
+			assert.Equal(t, tc.want, received.ContainerProtocol)
+		})
+	}
+}
+
 func TestUpdate_ContainerPort(t *testing.T) {
 	var received apitypes.CappRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -366,6 +413,9 @@ func TestUpdate_PreservesAllFields(t *testing.T) {
 		Namespace:     "ns1",
 		Image:         "old:v1",
 		ContainerPort: int32Ptr(3000),
+
+		ContainerProtocol: apitypes.ContainerProtocolH2C,
+
 		SecretVolumes: []apitypes.SecretVolume{
 			{Name: "db-creds", SecretName: "db-secret", MountPath: "/etc/db"},
 		},
@@ -403,6 +453,7 @@ func TestUpdate_PreservesAllFields(t *testing.T) {
 	assert.Equal(t, existing.ImagePullSecrets, received.ImagePullSecrets)
 	assert.Equal(t, existing.EnvFrom, received.EnvFrom)
 	assert.Equal(t, existing.ContainerPort, received.ContainerPort)
+	assert.Equal(t, existing.ContainerProtocol, received.ContainerProtocol)
 }
 
 func TestUpdate_RouteSpec_TLSWithoutHostname(t *testing.T) {

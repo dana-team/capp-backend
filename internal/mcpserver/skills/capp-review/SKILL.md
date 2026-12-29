@@ -32,10 +32,7 @@ requests. The user decides what to change.
 - The port is not one Knative reserves: 8008, 8012, 8013, 8022, 9090, 9091.
   capp-backend rejects those in `containerPort`.
 - It listens on all interfaces (`0.0.0.0` or `::`), not `localhost`.
-- gRPC or HTTP/2 cleartext servers need the container port named `h2c`.
-  Neither capp-mcp nor capp-backend can set a port name (they only keep one
-  that exists), so report it as a step the user's platform team must do on
-  the Capp outside these tools.
+- gRPC or HTTP/2 cleartext servers need `containerProtocol: h2c`.
 
 ### State and storage
 - No data the app needs later is kept on the local filesystem or in process
@@ -94,5 +91,5 @@ Then a table, failures first:
 | failure  | `server.go:42` | Listens on hard-coded port 80 | Read `PORT`, default 8080 |
 
 Finish with the deploy settings the findings imply (size, `containerPort`,
-`minReplicas`, `routeTimeoutSeconds`, Secrets to create), so the user can
-continue with the capp-deploy skill.
+`containerProtocol`, `minReplicas`, `routeTimeoutSeconds`, Secrets to
+create), so the user can continue with the capp-deploy skill.

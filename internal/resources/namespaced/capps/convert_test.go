@@ -947,6 +947,73 @@ func TestToK8s_ContainerPort_Invalid(t *testing.T) {
 	}
 }
 
+func TestToK8s_ContainerProtocol(t *testing.T) {
+	h2c := []corev1.ContainerPort{{Name: "h2c", ContainerPort: 50051, Protocol: corev1.ProtocolTCP}}
+	plain := []corev1.ContainerPort{{ContainerPort: 3000, Protocol: corev1.ProtocolTCP}}
+	http1 := []corev1.ContainerPort{{Name: "http1", ContainerPort: 3000}}
+
+	for _, tc := range []struct {
+		name     string
+		existing []corev1.ContainerPort
+		protocol ContainerProtocol
+		port     *int32
+		want     []corev1.ContainerPort
+	}{
+		{"h2c with a port", nil, ContainerProtocolH2C, ptr.To[int32](50051), []corev1.ContainerPort{{Name: "h2c", ContainerPort: 50051}}},
+		{"h2c without a port uses the default", nil, ContainerProtocolH2C, nil, []corev1.ContainerPort{{Name: "h2c", ContainerPort: 8080}}},
+		{"h2c keeps the current port", plain, ContainerProtocolH2C, nil, []corev1.ContainerPort{{Name: "h2c", ContainerPort: 3000, Protocol: corev1.ProtocolTCP}}},
+		{"omitted keeps h2c", h2c, "", nil, h2c},
+		{"http1 clears h2c", h2c, ContainerProtocolHTTP1, nil, []corev1.ContainerPort{{ContainerPort: 50051, Protocol: corev1.ProtocolTCP}}},
+		{"http1 without a port writes none", nil, ContainerProtocolHTTP1, nil, nil},
+		{"http1 leaves an unnamed port alone", plain, ContainerProtocolHTTP1, nil, plain},
+		{"http1 leaves a port named http1 alone", http1, ContainerProtocolHTTP1, nil, http1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			existing := minimalCapp()
+			existing.Spec.ConfigurationSpec.Template.Spec.Containers[0].Ports = tc.existing
+			req := minimalRequest()
+			req.ContainerPort = tc.port
+			req.ContainerProtocol = tc.protocol
+			capp, err := ToK8s(req, existing, "ns1", minimalSizes())
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, capp.Spec.ConfigurationSpec.Template.Spec.Containers[0].Ports)
+		})
+	}
+}
+
+func TestToK8s_ContainerProtocol_DoesNotChangeExisting(t *testing.T) {
+	existing := minimalCapp()
+	existing.Spec.ConfigurationSpec.Template.Spec.Containers[0].Ports = []corev1.ContainerPort{{ContainerPort: 3000}}
+	req := minimalRequest()
+	req.ContainerProtocol = ContainerProtocolH2C
+	_, err := ToK8s(req, existing, "ns1", minimalSizes())
+	require.NoError(t, err)
+	assert.Empty(t, existing.Spec.ConfigurationSpec.Template.Spec.Containers[0].Ports[0].Name)
+}
+
+func TestToK8s_ContainerProtocol_Invalid(t *testing.T) {
+	for _, protocol := range []ContainerProtocol{"grpc", "H2C"} {
+		req := minimalRequest()
+		req.ContainerProtocol = protocol
+		_, err := ToK8s(req, nil, "ns1", minimalSizes())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "containerProtocol")
+	}
+}
+
+func TestFromK8s_ContainerProtocol(t *testing.T) {
+	for name, want := range map[string]ContainerProtocol{
+		"":      ContainerProtocolHTTP1,
+		"http1": ContainerProtocolHTTP1,
+		"h2c":   ContainerProtocolH2C,
+	} {
+		capp := minimalCapp()
+		capp.Spec.ConfigurationSpec.Template.Spec.Containers[0].Ports = []corev1.ContainerPort{{Name: name, ContainerPort: 3000}}
+		assert.Equal(t, want, FromK8s(capp, config.CappSizes{}).ContainerProtocol, "port name %q", name)
+	}
+	assert.Equal(t, ContainerProtocolHTTP1, FromK8s(minimalCapp(), config.CappSizes{}).ContainerProtocol, "no port")
+}
+
 func TestFromK8s_ContainerPort(t *testing.T) {
 	capp := minimalCapp()
 	assert.Nil(t, FromK8s(capp, config.CappSizes{}).ContainerPort, "no port means Knative's default")

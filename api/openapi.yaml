@@ -1936,9 +1936,19 @@ components:
             Port the container listens on. Knative routes traffic to it and sets
             the PORT environment variable. Defaults to 8080 when never set.
             Omitting it on update keeps the current port; changing it keeps the
-            port's name (e.g. h2c). Ports Knative reserves (8008, 8012, 8013,
+            protocol. Ports Knative reserves (8008, 8012, 8013,
             8022, 9090, 9091) return 400.
           example: 3000
+        containerProtocol:
+          type: string
+          enum: [http1, h2c]
+          description: |
+            Protocol the container serves on its port. `h2c` is HTTP/2 without
+            TLS, which gRPC servers need; it is stored as the port's name, and
+            without a containerPort it uses port 8080. Defaults to `http1`.
+            Omitting it on update keeps the current protocol; send `http1` to
+            turn `h2c` off.
+          example: h2c
         size:
           allOf:
             - $ref: '#/components/schemas/CappSize'
@@ -2159,6 +2169,11 @@ components:
           format: int32
           description: Port the container listens on. Omitted when unset (Knative default 8080).
           example: 3000
+        containerProtocol:
+          type: string
+          enum: [http1, h2c]
+          description: Protocol the container serves on its port; `http1` when never set.
+          example: http1
         size:
           $ref: '#/components/schemas/CappSize'
         resources:
