@@ -413,7 +413,7 @@ func TestCreate_Rejected(t *testing.T) {
 }
 
 func TestCreate_BuildChoice(t *testing.T) {
-	oneFile := &cfuncsource.Archive{Zip: []byte("zip-one"), SingleFile: []byte("file-one"), IsFile: true, Commit: strings.Repeat("a", 40)}
+	oneFile := &cfuncsource.Archive{Zip: []byte("zip-one"), SingleFile: []byte("file-one"), Commit: strings.Repeat("a", 40)}
 	tests := []struct {
 		name       string
 		pool       *fissionv1.Environment
@@ -423,8 +423,8 @@ func TestCreate_BuildChoice(t *testing.T) {
 		wantStatus int
 	}{
 		{name: "folder in a pool with a build image is built", pool: builderPool(), code: testCode(), wantSource: true},
-		{name: "one file is loaded as it is", pool: builderPool(), code: oneFile},
-		{name: "one file with build true is built", pool: builderPool(), code: oneFile, build: new(true), wantSource: true},
+		{name: "folder with one file is built too", pool: builderPool(), code: oneFile, wantSource: true},
+		{name: "folder with one file and build false is loaded as it is", pool: builderPool(), code: oneFile, build: new(false)},
 		{name: "folder with build false is loaded as it is", pool: builderPool(), code: testCode(), build: new(false)},
 		{name: "folder in a pool with no build image is loaded as it is", pool: plainPool(), code: testCode()},
 		{name: "build true in a pool with no build image", pool: plainPool(), code: testCode(), build: new(true), wantStatus: http.StatusBadRequest},
@@ -721,22 +721,22 @@ func TestCreate_SizeLimitUsesTheStoredBytes(t *testing.T) {
 	}{
 		{
 			name:    "one large file that is not built",
-			code:    &cfuncsource.Archive{Zip: []byte("small zip"), SingleFile: make([]byte, limit+1), IsFile: true},
+			code:    &cfuncsource.Archive{Zip: []byte("small zip"), SingleFile: make([]byte, limit+1)},
 			wantErr: "bytes as it is stored; the limit is 262144 bytes",
 		},
 		{
 			name: "the same file within the limit",
-			code: &cfuncsource.Archive{Zip: []byte("small zip"), SingleFile: make([]byte, limit), IsFile: true},
+			code: &cfuncsource.Archive{Zip: []byte("small zip"), SingleFile: make([]byte, limit)},
 		},
 		{
 			name:    "built code whose zip is over the limit",
-			code:    &cfuncsource.Archive{Zip: make([]byte, limit+1), SingleFile: []byte("small file"), IsFile: true},
+			code:    &cfuncsource.Archive{Zip: make([]byte, limit+1), SingleFile: []byte("small file")},
 			build:   true,
 			wantErr: "bytes as it is stored",
 		},
 		{
 			name:  "built code whose zip is within the limit",
-			code:  &cfuncsource.Archive{Zip: make([]byte, limit), SingleFile: make([]byte, limit+1), IsFile: true},
+			code:  &cfuncsource.Archive{Zip: make([]byte, limit), SingleFile: make([]byte, limit+1)},
 			build: true,
 		},
 	}
@@ -978,10 +978,12 @@ func TestCreate_BusyBackendIs503(t *testing.T) {
 // is pointed at it loses its pods, so for built code only Fission's builder
 // moves the reference, when the build succeeds.
 func TestUpdate_BuiltCodeLeavesTheReferenceToTheBuilder(t *testing.T) {
-	oneFile := &cfuncsource.Archive{Zip: []byte("zip-one"), SingleFile: []byte("file-one"), IsFile: true, Commit: strings.Repeat("a", 40)}
+	oneFile := &cfuncsource.Archive{Zip: []byte("zip-one"), SingleFile: []byte("file-one"), Commit: strings.Repeat("a", 40)}
 	f := newFixture(t, interceptor.Funcs{}, builderPool())
 	f.fetcher.code = oneFile
-	require.Equal(t, http.StatusCreated, f.PostJSON(nsPath, basicRequest()).Code)
+	unbuiltRequest := basicRequest()
+	unbuiltRequest.Source.Build = new(false)
+	require.Equal(t, http.StatusCreated, f.PostJSON(nsPath, unbuiltRequest).Code)
 	unbuilt := get(t, f.client, "shop", &fissionv1.Function{})
 	require.Contains(t, unbuilt.Annotations, CodeAnnotation, "unbuilt code records what the function points at")
 
@@ -999,7 +1001,7 @@ func TestUpdate_BuiltCodeLeavesTheReferenceToTheBuilder(t *testing.T) {
 	})
 
 	t.Run("a change back to the same unbuilt code is seen as a change", func(t *testing.T) {
-		w := f.PutJSON(nsPath+"/shop", basicRequest())
+		w := f.PutJSON(nsPath+"/shop", unbuiltRequest)
 
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		fn := get(t, f.client, "shop", &fissionv1.Function{})

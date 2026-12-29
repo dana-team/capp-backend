@@ -324,7 +324,7 @@ func ToK8s(req FunctionRequest, existing *Objects, namespace string, pool *fissi
 		existing = &Objects{}
 	}
 	hasBuilder := pool.Spec.Builder.Image != ""
-	build := hasBuilder && !code.IsFile
+	build := hasBuilder
 	if req.Source.Build != nil {
 		build = *req.Source.Build
 	}
@@ -340,7 +340,7 @@ func ToK8s(req FunctionRequest, existing *Objects, namespace string, pool *fissi
 		Package:  packageToK8s(req, existing.Package, namespace, build, code),
 	}
 	// The limit applies to the bytes that are stored, which are the zip for
-	// built code and the file itself for one file that is not built.
+	// built code and the file itself for a folder with one file that is not built.
 	stored := len(objects.Package.Spec.Source.Literal)
 	if !build {
 		stored = len(objects.Package.Spec.Deployment.Literal)

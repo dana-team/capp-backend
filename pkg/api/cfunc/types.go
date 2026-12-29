@@ -161,8 +161,8 @@ type FunctionSource struct {
 	// the default branch of the repository.
 	Ref string `json:"ref,omitempty"`
 
-	// Path is the folder, or the one file, inside the repository that holds
-	// the function. Optional; defaults to the repository root.
+	// Path is the folder inside the repository that holds the function. A
+	// file is refused. Optional; defaults to the repository root.
 	Path string `json:"path,omitempty"`
 
 	// Entrypoint is the function inside the code that the runtime calls,
@@ -170,9 +170,8 @@ type FunctionSource struct {
 	Entrypoint string `json:"entrypoint,omitempty"`
 
 	// Build says whether Fission builds the code before it runs. Optional;
-	// defaults to true for a folder in a pool that has a build image, and to
-	// false for one file, which is loaded as it is. A compiled language
-	// needs true also for one file. A response always carries the value.
+	// defaults to true in a pool that has a build image and to false in any
+	// other pool. A response always carries the value.
 	Build *bool `json:"build,omitempty"`
 
 	// Commit is the hash of the commit that is deployed. Response only.

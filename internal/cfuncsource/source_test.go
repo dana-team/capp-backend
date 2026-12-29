@@ -139,7 +139,6 @@ func TestFetch_FolderWithSubfolders(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Nil(t, archive.SingleFile, "a folder with more than one file has no single file")
-	assert.False(t, archive.IsFile)
 	assert.Equal(t, map[string]string{
 		"main.py":     "def main():\n    return 'shop'\n",
 		"lib/util.py": "X = 1\n",
@@ -156,13 +155,12 @@ func TestFetch_FolderWithSubfolders(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o644), modes["main.py"])
 }
 
-func TestFetch_OneFile(t *testing.T) {
+func TestFetch_FolderWithOneFile(t *testing.T) {
 	repo := newTestRepo(t)
 
-	archive, err := repo.fetcher.Fetch(t.Context(), repo.url, "main", "shop/lib/util.py")
+	archive, err := repo.fetcher.Fetch(t.Context(), repo.url, "main", "shop/lib")
 	require.NoError(t, err)
 
-	assert.True(t, archive.IsFile)
 	assert.Equal(t, "X = 1\n", string(archive.SingleFile))
 	assert.Equal(t, map[string]string{"util.py": "X = 1\n"}, unzip(t, archive.Zip))
 }
@@ -204,9 +202,11 @@ func TestFetch_InputErrors(t *testing.T) {
 	}{
 		{name: "unknown ref", url: repo.url, ref: "nope", folder: "hello", errContain: `source.ref "nope" is not a branch`},
 		{name: "unknown commit", url: repo.url, ref: strings.Repeat("a", 40), folder: "hello", errContain: "is not a commit of the repository"},
-		{name: "missing folder", url: repo.url, folder: "absent", errContain: `source.path "absent" is not a file or a folder`},
-		{name: "path leaves the repository", url: repo.url, folder: "hello/../..", errContain: "must be a file or a folder inside the repository"},
-		{name: "git folder", url: repo.url, folder: ".git", errContain: "must be a file or a folder inside the repository"},
+		{name: "missing folder", url: repo.url, folder: "absent", errContain: `source.path "absent" is not a folder`},
+		{name: "file in a folder", url: repo.url, folder: "shop/lib/util.py", errContain: `it must be a folder: use "shop/lib" and name the file in source.entrypoint`},
+		{name: "file in the root", url: repo.url, folder: "README.md", errContain: "leave it out for the repository root"},
+		{name: "path leaves the repository", url: repo.url, folder: "hello/../..", errContain: "must be a folder inside the repository"},
+		{name: "git folder", url: repo.url, folder: ".git", errContain: "must be a folder inside the repository"},
 		{name: "backslash path", url: repo.url, folder: `hello\x`, errContain: "forward slashes"},
 		{name: "url outside the base", url: "file:///somewhere/else", folder: "hello", errContain: "must be a repository under"},
 	}
