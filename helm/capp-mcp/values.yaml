@@ -42,8 +42,10 @@ oauth:
   # A Secret with the key under "oauth-key"; when set, key is ignored and no
   # Secret is created.
   existingSecret: ""
-  # Exact https redirect URIs a client may register. Empty means Claude's
-  # (https://claude.ai/api/mcp/auth_callback, https://claude.com/...).
+  # Exact redirect URIs a client may register, https or an app's own scheme.
+  # Empty means Claude's (https://claude.ai/api/mcp/auth_callback,
+  # https://claude.com/api/mcp/auth_callback) and Claude Desktop's
+  # (claude://claude.ai/mcp-auth-callback/sdk). A list here replaces them all.
   # Loopback http callbacks are always allowed.
   redirectUris: []
   # CIDRs of the proxies in front of capp-mcp (the OpenShift router, the

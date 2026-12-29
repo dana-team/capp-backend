@@ -41,7 +41,7 @@ func main() {
 	flag.BoolVar(&insecure, "insecure", envOr("CAPP_MCP_INSECURE", "") == "true", "skip TLS certificate verification when calling capp-backend (env: CAPP_MCP_INSECURE=true)")
 	flag.StringVar(&publicURL, "public-url", envOr("CAPP_MCP_PUBLIC_URL", ""), "external https base URL of this server; with --oauth-key, enables the OAuth login and GET /plugin.zip (env: CAPP_MCP_PUBLIC_URL)")
 	flag.StringVar(&oauthKey, "oauth-key", envOr("CAPP_MCP_OAUTH_KEY", ""), "base64 32-byte key sealing OAuth state, the same on every replica; enables the OAuth login (env: CAPP_MCP_OAUTH_KEY)")
-	flag.StringVar(&redirectURIs, "oauth-redirect-uris", envOr("CAPP_MCP_OAUTH_REDIRECT_URIS", strings.Join(oauth.DefaultRedirectURIs, ",")), "comma-separated https redirect URIs OAuth clients may register; loopback http is always allowed (env: CAPP_MCP_OAUTH_REDIRECT_URIS)")
+	flag.StringVar(&redirectURIs, "oauth-redirect-uris", envOr("CAPP_MCP_OAUTH_REDIRECT_URIS", strings.Join(oauth.DefaultRedirectURIs, ",")), "comma-separated https or app-scheme (claude://...) redirect URIs OAuth clients may register, replacing the defaults; loopback http is always allowed (env: CAPP_MCP_OAUTH_REDIRECT_URIS)")
 	flag.StringVar(&trustedProxy, "trusted-proxies", envOr("CAPP_MCP_TRUSTED_PROXIES", ""), "comma-separated CIDRs of the proxies in front of capp-mcp (router, Knative activator) whose X-Forwarded-For entries name the user for the backend's login rate limit; loopback is always trusted (env: CAPP_MCP_TRUSTED_PROXIES)")
 	flag.StringVar(&writePlugin, "write-plugin", "", "write the Claude plugin zip for --public-url to this path and exit; the server at that URL needs the OAuth login (--oauth-key) for the plugin to sign in")
 	flag.Parse()

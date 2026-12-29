@@ -61,12 +61,14 @@ const (
 	authMethodNone    = "none"
 )
 
-// DefaultRedirectURIs are the callbacks of Claude's hosted clients. Loopback
-// http callbacks (any port, as RFC 8252 allows for native apps) are always
+// DefaultRedirectURIs are the callbacks of Claude's hosted clients and of
+// Claude Desktop, which takes its plugins' logins on claude://. Loopback http
+// callbacks (any port, as RFC 8252 allows for native apps) are always
 // accepted in addition.
 var DefaultRedirectURIs = []string{
 	"https://claude.ai/api/mcp/auth_callback",
 	"https://claude.com/api/mcp/auth_callback",
+	"claude://claude.ai/mcp-auth-callback/sdk",
 }
 
 // Config configures the authorization server.
@@ -78,7 +80,7 @@ type Config struct {
 	// must have the same key; changing it signs every client out.
 	Key []byte
 	// RedirectURIs are the exact non-loopback redirect URIs a client may
-	// register. A client that can register any URI could send a user's login
+	// register: https, or a native app's own scheme. A client that can register any URI could send a user's login
 	// to itself, so this is an allow-list.
 	RedirectURIs []string
 	// BackendURL and Insecure are capp-backend's address, as for tool calls.
@@ -115,8 +117,8 @@ func New(cfg Config) (*Server, error) {
 	}
 	for _, r := range cfg.RedirectURIs {
 		ru, err := url.Parse(r)
-		if err != nil || ru.Scheme != "https" || ru.Host == "" || ru.Fragment != "" {
-			return nil, fmt.Errorf("redirect URI %q must be an absolute https URL without a fragment", r)
+		if err != nil || ru.Scheme == "" || ru.Scheme == "http" || ru.Host == "" || ru.Fragment != "" {
+			return nil, fmt.Errorf("redirect URI %q must be an absolute https or app-scheme (claude://...) URL without a fragment", r)
 		}
 	}
 	trusted, err := parseTrustedProxies(cfg.TrustedProxies)
