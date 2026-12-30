@@ -233,12 +233,13 @@ internal/
       namespaces/               # Mode-specific reads, membership, quota and namespace lifecycle
     namespaced/
       boundcapps/               # Finds Capps that reference a ConfigMap/Secret; restarts the opted-in ones
-      capps/                    # Capp CRUD, migrate handler, DTO types, K8s conversion; metrics.go has the observability endpoints
+      capps/                    # Capp CRUD, migrate handler, DTO types, K8s conversion
         revisions/              # CappRevision list/get/rollback handler (reuses capps DTOs + BareFromK8s)
       configmaps/               # ConfigMap CRUD handler (dana.io/capp-managed=true filter on list)
       cfunc/pools/              # cfunc pool CRUD (Fission Environments); flavor/size → images/resources from config (opt-in)
       cfunc/functions/          # cfunc function CRUD, test call, logs (Fission Function + Package + HTTP/Time triggers) (opt-in)
       containerspec/            # Env-var and CPU/memory conversion shared by capps and cfunc pools
+      metrics/                  # Runs the configured PromQL metrics of one object; each handler passes its own read as the authz check
       secrets/                  # Secret CRUD handler
   cli/                          # cappctl CLI packages (no Gin/K8s imports)
     config/                     # ~/.config/cappctl/config.yaml read/write, context CRUD

@@ -13,11 +13,11 @@ import (
 	"github.com/dana-team/capp-backend/internal/middleware"
 	"github.com/dana-team/capp-backend/internal/middleware/policy"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced"
+	"github.com/dana-team/capp-backend/internal/resources/namespaced/metrics"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
 	"github.com/dana-team/capp-backend/pkg/api/drift"
 	cappv1alpha1 "github.com/dana-team/container-app-operator/api/v1alpha1"
 	"github.com/gin-gonic/gin"
-	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -26,11 +26,10 @@ import (
 // Capp custom resource. It provides full CRUD over Capps through the
 // per-request scoped Kubernetes client prepared by the active authorization middleware.
 type Handler struct {
-	clusterMgr    cluster.ClusterManager
-	sizes         config.CappSizes
-	observability config.ObservabilityConfig
-	prometheus    promv1.API
-	tracker       *tracking.Tracker
+	clusterMgr cluster.ClusterManager
+	sizes      config.CappSizes
+	metrics    *metrics.Service
+	tracker    *tracking.Tracker
 	// logStreams holds one token per open log stream; its capacity is
 	// resources.capps.maxLogStreams.
 	logStreams chan struct{}
@@ -45,14 +44,12 @@ type Handler struct {
 // is a startup-time configuration failure, not a condition the metrics
 // endpoints should have to handle at request time.
 func New(clusterMgr cluster.ClusterManager, sizes config.CappSizes, observability config.ObservabilityConfig) (*Handler, error) {
-	h := &Handler{clusterMgr: clusterMgr, sizes: sizes, observability: observability,
-		logStreams: make(chan struct{}, defaultMaxLogStreams)}
-	prometheus, err := newPrometheusAPI(observability)
+	service, err := metrics.New(observability, observability.Metrics)
 	if err != nil {
 		return nil, fmt.Errorf("building prometheus client: %w", err)
 	}
-	h.prometheus = prometheus
-	return h, nil
+	return &Handler{clusterMgr: clusterMgr, sizes: sizes, metrics: service,
+		logStreams: make(chan struct{}, defaultMaxLogStreams)}, nil
 }
 
 // WithMaxLogStreams sets how many log streams the handler serves at a time
