@@ -751,6 +751,43 @@ func TestCreate_CustomBuildDisabled_AdvancedResourcesStillWork(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 }
 
+// The configuration of a flavor changes under an existing pool. With custom
+// builds off, the pool's old build settings are not an override of the caller,
+// so a response sent back is accepted and applies the new ones.
+func TestUpdate_ResponseSentBackAppliesAChangedFlavor(t *testing.T) {
+	cfg := testConfig()
+	cfg.AllowCustomBuild = false
+	k8sClient := testutil.FakeClient(t)
+	w := testutil.NewEngineHelper(t, k8sClient, mustHandler(t, cfg)).PostJSON(nsPath, map[string]any{
+		"name": "py", "flavor": "python", "poolSize": 4,
+		"advanced": map[string]any{"resources": map[string]any{"limits": map[string]any{"cpu": "300m"}}},
+	})
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+	changed := cfg.Flavors["python"]
+	changed.BuildImage = "uv-builder:1"
+	changed.BuildCommand = "uv-build"
+	changed.BuilderEnv = []config.CfuncEnvVar{{Name: "UV_DEFAULT_INDEX", Value: "https://registry.example/pypi"}}
+	cfg.Flavors["python"] = changed
+	h := testutil.NewEngineHelper(t, k8sClient, mustHandler(t, cfg))
+
+	w = h.Get(nsPath + "/py")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	got := decode[PoolResponse](t, w)
+	require.NotNil(t, got.Builder)
+	assert.Equal(t, prefix+"/python-builder:1.35.0", got.Builder.Image, "the response still shows the image in use")
+
+	w = h.Put(nsPath+"/py", w.Body)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	env := stored(t, k8sClient, "py")
+	assert.Equal(t, prefix+"/uv-builder:1", env.Spec.Builder.Image)
+	assert.Equal(t, "uv-build", env.Spec.Builder.Command)
+	assert.Equal(t, []corev1.EnvVar{{Name: "UV_DEFAULT_INDEX", Value: "https://registry.example/pypi"}}, env.Spec.Builder.Container.Env)
+	assert.Equal(t, 4, env.Spec.Poolsize)
+	assert.Equal(t, "300m", env.Spec.Resources.Limits.Cpu().String(), "custom resources are still kept")
+}
+
 func TestUpdate_BadJSON(t *testing.T) {
 	h, _ := engine(t, pythonEnv("py", "ns1"))
 
