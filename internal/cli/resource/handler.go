@@ -78,6 +78,30 @@ func (r *Registry) MountRotate(rotate *cobra.Command) {
 	}
 }
 
+// Invoker is implemented by resources that can be called.
+type Invoker interface{ RegisterInvokeCommand(parent *cobra.Command) }
+
+// MountInvoke attaches invoke commands.
+func (r *Registry) MountInvoke(parent *cobra.Command) {
+	for _, h := range r.handlers {
+		if v, ok := h.(Invoker); ok {
+			v.RegisterInvokeCommand(parent)
+		}
+	}
+}
+
+// LogReader is implemented by resources whose logs can be read.
+type LogReader interface{ RegisterLogsCommand(parent *cobra.Command) }
+
+// MountLogs attaches logs commands.
+func (r *Registry) MountLogs(parent *cobra.Command) {
+	for _, h := range r.handlers {
+		if v, ok := h.(LogReader); ok {
+			v.RegisterLogsCommand(parent)
+		}
+	}
+}
+
 // Rebuilder is implemented by resources that support explicit rebuild requests.
 type Rebuilder interface{ RegisterRebuildCommand(parent *cobra.Command) }
 

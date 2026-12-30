@@ -831,3 +831,88 @@ The backend identity configured for the target cluster must have Kubernetes `get
 Select the cluster and namespace through flags or the active context. `get imagebuilds` without a name lists every namespace you can read when you pass `-A` (`--all-namespaces`) or select no namespace, and the table then shows each ImageBuild's namespace; `-A` cannot be combined with a name. Update replaces the entire configuration, clearing omitted optional fields. Configuration changes do not start a build. A rebuild response means the request was accepted, not that a build started or completed; inspect status separately. A published image does not imply a Capp rollout.
 
 OnPush requires `spec.rebuild.mode: OnPush` and `spec.onPush` webhook Secret name and key. OnPush and annotation rebuild requests are mutually exclusive. OnPush pins the build source revision and output tag to the pushed commit SHA.
+
+### cfunc pools and functions
+
+These commands need a backend with `resources.cfunc.enabled`, and with `resources.cfunc.functions.enabled` for functions. Otherwise they fail with 404.
+
+A **pool** is a set of warm pods of one language runtime. A **function** is code from a git repository that runs in a pool of its own namespace, plus the triggers that call it. Describe both in a JSON or YAML file:
+
+```yaml
+# pool.yaml
+flavor: python        # cappctl get flavors
+size: small           # cappctl get poolsizes; optional
+poolSize: 2           # warm pods; optional
+env:
+  - name: LOG_LEVEL
+    value: info
+```
+
+```yaml
+# function.yaml
+pool: py
+source:
+  url: https://git.example.com/team/functions.git
+  ref: main
+  path: hello
+timeoutSeconds: 30
+secretVolumes:
+  - secretName: db-credentials
+triggers:
+  - name: web
+    type: http
+    methods: [GET, POST]
+  - name: nightly
+    type: cron
+    schedule: "0 2 * * *"
+```
+
+```sh
+cappctl get flavors
+cappctl get poolsizes
+
+cappctl create pools py -f pool.yaml
+cappctl create functions hello -f function.yaml
+cappctl get pools [name] [-A]
+cappctl get functions [name] [-A]
+cappctl update functions hello -f function.yaml
+cappctl delete functions hello [-y]
+cappctl delete pools py [-y]
+```
+
+- `-f -` reads the file from stdin. Unknown fields are refused, and a `name` in the file must match the argument.
+- `update` replaces the whole configuration, so a field left out is reset or cleared.
+- `get` without a name lists every namespace you can read when you pass `-A` or select no namespace. `-o wide` adds columns.
+- The backend clones the code before it answers a create or an update of a function, so either can take a minute. The build runs after that: the `BUILD` column shows its state, and `-o yaml` its log.
+- When a create reports that the function is saved but something else failed, run `update` with the same file to finish it.
+- A pool cannot be deleted while a function uses it.
+
+#### Invoke a function
+
+`invoke` sends one HTTP request to a function through one of its http triggers:
+
+```sh
+cappctl invoke functions hello
+cappctl invoke functions hello -X POST -H "Content-Type: application/json" -d '{"name":"dana"}'
+cappctl invoke functions hello -X PUT -d @body.json --trigger api
+echo '{"name":"dana"}' | cappctl invoke functions hello -X POST -d @-
+```
+
+| Flag | Short | Description |
+|---|---|---|
+| `--method` | `-X` | HTTP method. The trigger must serve it. Default: the trigger's first method, also when you send a body |
+| `--data` | `-d` | Request body, `@FILE` to read it from a file, or `@-` for stdin. UTF-8 text only |
+| `--header` | `-H` | Request header `Name: value` (repeatable). No `Content-Type` is set unless you send one |
+| `--trigger` | | The http trigger to call. Required when the function has more than one |
+
+The answer's body goes to stdout and its status line to stderr, so you can pipe the body. `-o wide` adds the response headers, and `-o json` or `-o yaml` prints the whole answer to stdout. The command succeeds when the function answered, whatever the status code; check `statusCode` in the JSON output in scripts.
+
+A function without an http trigger, or a trigger whose path has a variable, cannot be invoked. The backend needs `cfuncRouterURL` for the cluster, or it answers 501.
+
+#### Logs
+
+```sh
+cappctl logs functions hello [--lines 200]
+```
+
+Prints the end of the log of each pod that serves the function now, newest pod first (100 lines each by default, at most 1000). An idle pod is removed together with its log, so only recent calls show.

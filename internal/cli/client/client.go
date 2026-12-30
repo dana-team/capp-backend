@@ -15,6 +15,10 @@ import (
 	"github.com/dana-team/capp-backend/pkg/clientversion"
 )
 
+// maxResponseBytes leaves room for the largest answer, the logs of a function:
+// 256 KiB for each of up to 20 pods, before JSON escaping.
+const maxResponseBytes = 16 << 20
+
 // APIError is returned when the server responds with a structured error body.
 type APIError struct {
 	Code    string `json:"code"`
@@ -88,6 +92,15 @@ func New(baseURL, token string, insecure bool) *Client {
 func (c *Client) WithToken(token string) *Client {
 	cp := *c
 	cp.token = token
+	return &cp
+}
+
+// WithTimeout returns a copy whose requests may take up to timeout.
+func (c *Client) WithTimeout(timeout time.Duration) *Client {
+	cp := *c
+	httpClient := *c.httpClient
+	httpClient.Timeout = timeout
+	cp.httpClient = &httpClient
 	return &cp
 }
 
@@ -182,7 +195,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return fmt.Errorf("server returned unexpected HTTP status %d", resp.StatusCode)
 	}
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
 		return fmt.Errorf("reading response: %w", err)
 	}
