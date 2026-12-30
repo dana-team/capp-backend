@@ -9,6 +9,7 @@ import (
 
 	"github.com/dana-team/capp-backend/internal/cli/client"
 	"github.com/dana-team/capp-backend/internal/cli/config"
+	"github.com/dana-team/capp-backend/internal/cli/driftcmd"
 	"github.com/dana-team/capp-backend/internal/cli/output"
 	"github.com/dana-team/capp-backend/internal/cli/resource"
 	"github.com/dana-team/capp-backend/internal/cli/root"
@@ -373,7 +374,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 				return fmt.Errorf("--namespace is required")
 			}
 			cappName := args[0]
-			if err := validateOnDrift(onDrift); err != nil {
+			if err := driftcmd.Validate(onDrift); err != nil {
 				return err
 			}
 
@@ -450,7 +451,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 			putPath := fmt.Sprintf("/api/v1/clusters/%s/namespaces/%s/capps/%s", cluster, ns, cappName)
 			var updated apitypes.CappResponse
 			if err := h.state.Client.Put(cmd.Context(), putPath+acceptQuery(onDrift), req, &updated); err != nil {
-				return explainDrift(err)
+				return driftcmd.Explain(err, kindCapp)
 			}
 			return h.render(cmd.OutOrStdout(), []apitypes.CappResponse{updated}, updated)
 		},
@@ -483,7 +484,7 @@ func (h *handler) RegisterUpdateCommand(parent *cobra.Command) {
 	cmd.Flags().Int64Var(&routeTimeoutSecs, "timeout-seconds", 0, "maximum request duration for the Capp route, in seconds")
 	addRolloutFlags(cmd, &rolloutStages, &rolloutAutoRB, &rolloutDeadline)
 	addReloadOnChangeFlag(cmd, &reloadOnChange)
-	addOnDriftFlag(cmd, &onDrift)
+	driftcmd.AddFlag(cmd, &onDrift, kindCapp)
 	parent.AddCommand(cmd)
 	cmd.ValidArgsFunction = h.completeCappNames
 }

@@ -11,9 +11,11 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/dana-team/capp-backend/internal/cli/client"
+	"github.com/dana-team/capp-backend/internal/cli/driftcmd"
 	"github.com/dana-team/capp-backend/internal/cli/output"
 	"github.com/dana-team/capp-backend/internal/cli/resource"
 	"github.com/dana-team/capp-backend/internal/cli/root"
+	"github.com/dana-team/capp-backend/internal/cli/utils"
 	api "github.com/dana-team/capp-backend/pkg/api/imagebuilds"
 )
 
@@ -21,6 +23,7 @@ const (
 	outputJSON  = "json"
 	outputYAML  = "yaml"
 	useWithName = "imagebuilds <name>"
+	kind        = "ImageBuild"
 )
 
 type handler struct{ state *root.State }
@@ -77,7 +80,7 @@ func (h *handler) RegisterGetCommand(parent *cobra.Command) {
 func (h *handler) RegisterCreateCommand(parent *cobra.Command) { h.registerWrite(parent, false) }
 func (h *handler) RegisterUpdateCommand(parent *cobra.Command) { h.registerWrite(parent, true) }
 func (h *handler) registerWrite(parent *cobra.Command, update bool) {
-	var file string
+	var file, onDrift string
 	verb := "Create"
 	if update {
 		verb = "Replace"
@@ -85,6 +88,9 @@ func (h *handler) registerWrite(parent *cobra.Command, update bool) {
 	cmd := &cobra.Command{Use: useWithName, Aliases: h.Aliases(), Short: verb + " ImageBuild intent from a JSON or YAML file", Long: verb + " ImageBuild intent from a JSON or YAML file containing name and spec. Update replaces the entire spec, clearing omitted fields. Secret references contain names only. OnPush and annotation rebuild requests are mutually exclusive; OnPush pins the source revision and output tag to the pushed commit SHA.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := h.target()
 		if err != nil {
+			return err
+		}
+		if err = driftcmd.Validate(onDrift); err != nil {
 			return err
 		}
 		data, err := os.ReadFile(file)
@@ -101,7 +107,8 @@ func (h *handler) registerWrite(parent *cobra.Command, update bool) {
 		req.Name = args[0]
 		var item api.Response
 		if update {
-			item, err = c.Update(cmd.Context(), args[0], req)
+			item, err = c.Update(cmd.Context(), args[0], driftcmd.Query(onDrift), req)
+			err = driftcmd.Explain(err, kind)
 		} else {
 			item, err = c.Create(cmd.Context(), req)
 		}
@@ -112,6 +119,9 @@ func (h *handler) registerWrite(parent *cobra.Command, update bool) {
 	}}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "JSON or YAML intent file (required)")
 	_ = cmd.MarkFlagRequired("file")
+	if update {
+		driftcmd.AddFlag(cmd, &onDrift, kind)
+	}
 	parent.AddCommand(cmd)
 }
 func (h *handler) RegisterDeleteCommand(parent *cobra.Command) {
@@ -157,10 +167,70 @@ func (h *handler) RegisterRebuildCommand(parent *cobra.Command) {
 	_ = cmd.MarkFlagRequired("tag")
 	parent.AddCommand(cmd)
 }
-func (h *handler) RegisterMigrateCommand(*cobra.Command)               {}
-func (h *handler) RegisterRollbackCommand(*cobra.Command)              {}
-func (h *handler) RegisterRolloutCommand(*cobra.Command)               {}
-func (h *handler) RegisterDriftCommand(*cobra.Command, *cobra.Command) {}
+
+// RegisterMigrateCommand attaches the migrate action.
+func (h *handler) RegisterMigrateCommand(parent *cobra.Command) {
+	var (
+		req         api.MigrateRequest
+		skipConfirm bool
+	)
+	cmd := &cobra.Command{
+		Use:     useWithName,
+		Aliases: h.Aliases(),
+		Short:   "Migrate an ImageBuild to another cluster or namespace",
+		Long:    "Copy an ImageBuild to another cluster or namespace, or move it with --delete-source. One output image repository belongs to one ImageBuild on a cluster, so within a cluster only a move works. The referenced Secrets are not copied. The backend refuses an ImageBuild that has no finished build or a pending one, and one that uses onPush or gitWebhook.",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := h.target()
+			if err != nil {
+				return err
+			}
+			if req.DeleteSource && !skipConfirm {
+				prompt := fmt.Sprintf("Migrate ImageBuild %q from %s/%s to %s/%s and DELETE source?", args[0], h.state.Cluster, h.state.Namespace, req.TargetCluster, req.TargetNamespace)
+				if !utils.Confirm(cmd.InOrStdin(), cmd.OutOrStdout(), prompt) {
+					return nil
+				}
+			}
+			result, err := c.Migrate(cmd.Context(), args[0], req)
+			if err != nil {
+				return err
+			}
+			return h.renderMigration(cmd.OutOrStdout(), result)
+		},
+	}
+	cmd.Flags().StringVar(&req.TargetCluster, "target-cluster", "", "target cluster name (required)")
+	cmd.Flags().StringVar(&req.TargetNamespace, "target-namespace", "", "target namespace (required)")
+	cmd.Flags().BoolVar(&req.DeleteSource, "delete-source", false, "delete the source ImageBuild after migration")
+	cmd.Flags().BoolVarP(&skipConfirm, "yes", "y", false, "skip confirmation prompt")
+	_ = cmd.MarkFlagRequired("target-cluster")
+	_ = cmd.MarkFlagRequired("target-namespace")
+	parent.AddCommand(cmd)
+}
+
+func (h *handler) renderMigration(w io.Writer, result api.MigrateResponse) error {
+	switch h.state.OutputFmt {
+	case outputJSON:
+		return output.PrintJSON(w, result)
+	case outputYAML:
+		return output.PrintYAML(w, result)
+	}
+	summary := fmt.Sprintf("Migrated %q from %s/%s to %s/%s", result.Name, result.SourceCluster, result.SourceNamespace, result.TargetCluster, result.TargetNamespace)
+	if result.SourceDeleted {
+		summary += " (source deleted)"
+	}
+	fmt.Fprintln(w, summary) //nolint:errcheck
+	for _, warning := range result.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warning.Message) //nolint:errcheck
+	}
+	return nil
+}
+
+// RegisterDriftCommand attaches `drift revert imagebuilds` and `drift accept imagebuilds`.
+func (h *handler) RegisterDriftCommand(revert, accept *cobra.Command) {
+	driftcmd.Register(revert, accept, driftcmd.Resource{State: h.state, Kind: kind, Collection: h.Name(), Aliases: h.Aliases()})
+}
+func (h *handler) RegisterRollbackCommand(*cobra.Command) {}
+func (h *handler) RegisterRolloutCommand(*cobra.Command)  {}
 func (h *handler) render(w io.Writer, items []api.Response, raw any) error {
 	switch h.state.OutputFmt {
 	case outputJSON:
@@ -190,6 +260,7 @@ func (h *handler) render(w io.Writer, items []api.Response, raw any) error {
 			}
 			return ""
 		}},
+		{Header: "DRIFT", Value: func(r api.Response) string { return driftcmd.State(r.Drift) }, Wide: true},
 	}
 	output.PrintTable(w, cols, items, h.state.OutputFmt == "wide")
 	for _, item := range items {

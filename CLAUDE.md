@@ -249,6 +249,8 @@ internal/
     auth/                       # login, logout, context commands
     capps/                      # Capps ResourceCommand: get/list/create/update/delete/migrate/rollback/rollout/drift
     capprevisions/              # CappRevisions ResourceCommand: get only
+    imagebuilds/                # ImageBuilds ResourceCommand: get/create/update/delete/rebuild/migrate/drift
+    driftcmd/                   # --on-drift and drift revert/accept, shared by the resources that have a desired state
   apierrors/                    # Canonical error types; Kubernetes 422 Invalid → 400 with the rejected fields in the message and `details.causes` (`common.FieldCause`)
 pkg/api/                        # REST API DTOs (capps, namespaces, configmaps, secrets, boundcapps, clusters, cfunc, common); no imports, shared by server, cappctl and capp-mcp
 pkg/k8s/                        # Kubernetes scheme builder (registers the Capp and Fission CRD types)
@@ -279,8 +281,15 @@ cappctl rollback capps <name> --to-revision N [-y]
 cappctl rollout  capps <name> --action promote|abort|retry [--revision REV] [-y]
 cappctl rollout  capps <name> --remove-strategy [-y] [--on-drift accept|revert]
 cappctl drift    revert|accept capps <name> [-y]
+cappctl drift    revert|accept imagebuilds <name> [-y]
 cappctl drift    adopt
 cappctl get      capprevisions --capp <name> [revision]
+cappctl get      imagebuilds [name] [-A]
+cappctl create   imagebuilds <name> -f FILE
+cappctl update   imagebuilds <name> -f FILE [--on-drift accept|revert]
+cappctl rebuild  imagebuilds <name> --tag TAG
+cappctl migrate  imagebuilds <name> --target-cluster C --target-namespace N [--delete-source] [-y]
+cappctl delete   imagebuilds <name>
 cappctl get      robots [name]
 cappctl create   robots <name> --role viewer|editor [--ttl-days N] [--description TEXT]
 cappctl rotate   robots <name> [--ttl-days N] [-y]

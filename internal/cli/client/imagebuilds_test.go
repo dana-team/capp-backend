@@ -59,7 +59,7 @@ func TestImageBuilds(t *testing.T) {
 	if _, err = c.Create(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = c.Update(ctx, "app", req); err != nil {
+	if _, err = c.Update(ctx, "app", "", req); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = c.Rebuild(ctx, "app", "v1"); err != nil {

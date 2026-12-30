@@ -8,6 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dana-team/capp-backend/internal/cli/driftcmd"
+	"github.com/dana-team/capp-backend/internal/cli/utils"
 	apitypes "github.com/dana-team/capp-backend/pkg/api/capps"
 )
 
@@ -35,7 +37,7 @@ func (h *handler) RegisterRolloutCommand(parent *cobra.Command) {
 			if ns == "" {
 				return fmt.Errorf("--namespace is required")
 			}
-			if err := validateOnDrift(onDrift); err != nil {
+			if err := driftcmd.Validate(onDrift); err != nil {
 				return err
 			}
 			if (action == "") == !removeStrategy {
@@ -46,12 +48,12 @@ func (h *handler) RegisterRolloutCommand(parent *cobra.Command) {
 
 			if removeStrategy {
 				prompt := fmt.Sprintf("Remove the rollout strategy of Capp %q in namespace %q on cluster %q? This moves live traffic: a Ready candidate is promoted to 100%%, otherwise traffic is pinned to the stable revision.", cappName, ns, cluster)
-				if !skipConfirm && !confirmRollout(cmd, prompt) {
+				if !skipConfirm && !utils.Confirm(cmd.InOrStdin(), cmd.OutOrStdout(), prompt) {
 					return nil
 				}
 				var updated apitypes.CappResponse
-				if err := h.state.Client.Delete(cmd.Context(), cappPath+"/rollout/strategy"+onDriftQuery(onDrift), &updated); err != nil {
-					return explainDrift(err)
+				if err := h.state.Client.Delete(cmd.Context(), cappPath+"/rollout/strategy"+driftcmd.Query(onDrift), &updated); err != nil {
+					return driftcmd.Explain(err, kindCapp)
 				}
 				return h.render(cmd.OutOrStdout(), []apitypes.CappResponse{updated}, updated)
 			}
@@ -76,7 +78,7 @@ func (h *handler) RegisterRolloutCommand(parent *cobra.Command) {
 			}
 
 			prompt := fmt.Sprintf("%s rollout of revision %q of Capp %q in namespace %q on cluster %q?", capitalize(action), revision, cappName, ns, cluster)
-			if !skipConfirm && !confirmRollout(cmd, prompt) {
+			if !skipConfirm && !utils.Confirm(cmd.InOrStdin(), cmd.OutOrStdout(), prompt) {
 				return nil
 			}
 
@@ -95,21 +97,9 @@ func (h *handler) RegisterRolloutCommand(parent *cobra.Command) {
 	cmd.Flags().StringVar(&revision, "revision", "", "candidate revision the action targets (default: the current candidate, required with -y)")
 	cmd.Flags().BoolVar(&removeStrategy, "remove-strategy", false, "remove the rollout strategy (promotes a Ready candidate, otherwise pins traffic to stable)")
 	cmd.Flags().BoolVarP(&skipConfirm, "yes", "y", false, "skip confirmation prompt")
-	addOnDriftFlag(cmd, &onDrift)
+	driftcmd.AddFlag(cmd, &onDrift, kindCapp)
 	parent.AddCommand(cmd)
 	cmd.ValidArgsFunction = h.completeCappNames
-}
-
-// confirmRollout asks for confirmation, reporting whether the user accepted.
-func confirmRollout(cmd *cobra.Command, prompt string) bool {
-	fmt.Fprintf(cmd.OutOrStdout(), "%s [y/N] ", prompt) //nolint:errcheck
-	var answer string
-	fmt.Fscan(cmd.InOrStdin(), &answer) //nolint:errcheck
-	if answer != "y" && answer != "Y" {
-		fmt.Fprintln(cmd.OutOrStdout(), "Aborted.") //nolint:errcheck
-		return false
-	}
-	return true
 }
 
 func capitalize(s string) string {

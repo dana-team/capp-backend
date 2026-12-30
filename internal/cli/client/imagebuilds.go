@@ -49,10 +49,11 @@ func (c *ImageBuilds) Create(ctx context.Context, req api.Request) (api.Response
 	return out, err
 }
 
-// Update replaces all durable ImageBuild intent.
-func (c *ImageBuilds) Update(ctx context.Context, name string, req api.Request) (api.Response, error) {
+// Update replaces all durable ImageBuild intent. query is empty or the onDrift
+// query of the request.
+func (c *ImageBuilds) Update(ctx context.Context, name, query string, req api.Request) (api.Response, error) {
 	var out api.Response
-	err := c.client.Put(ctx, c.item(name), req, &out)
+	err := c.client.Put(ctx, c.item(name)+query, req, &out)
 	return out, err
 }
 
@@ -60,6 +61,13 @@ func (c *ImageBuilds) Update(ctx context.Context, name string, req api.Request) 
 func (c *ImageBuilds) Rebuild(ctx context.Context, name, tag string) (map[string]any, error) {
 	var out map[string]any
 	err := c.client.Post(ctx, c.item(name)+"/rebuild", map[string]string{"tag": tag}, &out)
+	return out, err
+}
+
+// Migrate copies or moves the selected ImageBuild to another cluster or namespace.
+func (c *ImageBuilds) Migrate(ctx context.Context, name string, req api.MigrateRequest) (api.MigrateResponse, error) {
+	var out api.MigrateResponse
+	err := c.client.Post(ctx, c.item(name)+"/migrate", req, &out)
 	return out, err
 }
 
