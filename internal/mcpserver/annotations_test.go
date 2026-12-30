@@ -51,7 +51,7 @@ func TestBreakingToolsAreDestructive(t *testing.T) {
 	}
 	for _, name := range []string{
 		"capp_migrate", "capp_rollout", "capp_rollout_strategy_remove", "rollback_capp",
-		"drift_revert", "drift_accept", "imagebuild_migrate",
+		"drift_revert", "drift_accept", "imagebuild_migrate", "function_invoke",
 	} {
 		assert.True(t, destructive[name], "%s must be destructive", name)
 	}

@@ -27,6 +27,10 @@ found or did.
   traffic in stages, and can be promoted, aborted or retried.
 - **ConfigMap / Secret**: settings and passwords an app reads. You can see a
   Secret's name and keys, never its values.
+- **Function / Pool**: a function is a small piece of code from a git
+  repository that runs when its web address is called or on a schedule. It
+  runs in a pool, a set of ready machines for one programming language.
+  `function_get` shows its address and whether its code was built.
 - **Drift**: RCS remembers the intended state of an object. Drift means
   someone changed it by hand since; it can be reverted or accepted.
 
@@ -46,7 +50,8 @@ found or did.
 ## Ask before any breaking change
 
 Before you call a tool that deletes, replaces, moves traffic, rolls back,
-migrates, reverts or accepts drift, or changes who has access, stop and ask.
+migrates, reverts or accepts drift, runs a function, or changes who has
+access, stop and ask.
 Say in plain words:
 
 - what will change, and on which cluster and namespace,
