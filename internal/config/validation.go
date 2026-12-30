@@ -433,7 +433,7 @@ func validateDesiredState(d *DesiredStateConfig) []error {
 }
 
 // validateMetricSeries checks that a metric sets exactly one of query and
-// series, and that every query is scoped to the requested Capp.
+// series, and that every query is scoped to the requested object.
 func validateMetricSeries(field string, m MetricsQuery) []error {
 	hasQuery := strings.TrimSpace(m.Query) != ""
 	switch {
@@ -469,14 +469,14 @@ func validateMetricSeries(field string, m MetricsQuery) []error {
 
 // selectorSentinel stands in for MetricsSelectorPlaceholder while a query is
 // parsed, so the parser sees a valid label matcher where the placeholder
-// would expand to the Capp's matchers.
+// would expand to the matchers of the Capp or function.
 const selectorSentinel = "__capp_selector_placeholder__"
 
 // validateSeriesQuery parses query as PromQL and checks that every vector
 // selector, including ones written with no braces (e.g. `errors_total`),
 // contains MetricsSelectorPlaceholder in its label matchers. Any unscoped
-// selector could return other Capps' series to a caller authorized only for
-// the requested Capp.
+// selector could return the series of other objects to a caller authorized
+// only for the requested one.
 func validateSeriesQuery(field, query string) []error {
 	expanded := strings.ReplaceAll(query, MetricsSelectorPlaceholder, selectorSentinel+`="1"`)
 	expr, err := parser.ParseExpr(expanded)
@@ -502,12 +502,12 @@ func validateSeriesQuery(field, query string) []error {
 	})
 
 	if scoped == 0 {
-		return []error{fmt.Errorf("%s must contain %s inside a vector selector's {} so results are limited to one Capp", field, MetricsSelectorPlaceholder)}
+		return []error{fmt.Errorf("%s must contain %s inside a vector selector's {} so results are limited to one object", field, MetricsSelectorPlaceholder)}
 	}
 	errs := make([]error, 0, len(unscoped))
 	for _, sel := range unscoped {
 		errs = append(errs, fmt.Errorf(
-			"%s has a selector (%s) that does not contain %s, so its results are not limited to one Capp",
+			"%s has a selector (%s) that does not contain %s, so its results are not limited to one object",
 			field, sel, MetricsSelectorPlaceholder,
 		))
 	}
@@ -516,10 +516,7 @@ func validateSeriesQuery(field, query string) []error {
 
 // validateObservability checks that observability configuration is complete
 // when enabled: an absolute http(s) query URL and at least one well-formed
-// metric whose query is scoped to the requested Capp. queryURL is shared by
-// every configured cluster, so with more than one cluster each metric must
-// set clusterLabel; otherwise a Capp with the same namespace and name on
-// another cluster would match too.
+// metric. functionMetrics is optional.
 func validateObservability(o *ObservabilityConfig, clusterCount int) []error {
 	if !o.Enabled {
 		return nil
@@ -550,9 +547,22 @@ func validateObservability(o *ObservabilityConfig, clusterCount int) []error {
 		}
 	}
 
-	namesSeen := make(map[string]struct{}, len(o.Metrics))
-	for i, m := range o.Metrics {
-		field := fmt.Sprintf("config: resources.observability.metrics[%d]", i)
+	errs = append(errs, validateMetrics("metrics", o.Metrics, o.Labels, clusterCount)...)
+	errs = append(errs, validateMetrics("functionMetrics", o.FunctionMetrics, o.Labels, clusterCount)...)
+
+	return errs
+}
+
+// validateMetrics checks one list of metrics, named key in the configuration:
+// each metric is well formed and its queries are scoped to the requested
+// object. queryURL is shared by every configured cluster, so with more than
+// one cluster each metric must set clusterLabel; otherwise an object with the
+// same namespace and name on another cluster would match too.
+func validateMetrics(key string, metrics []MetricsQuery, labels map[string]string, clusterCount int) []error {
+	var errs []error
+	namesSeen := make(map[string]struct{}, len(metrics))
+	for i, m := range metrics {
+		field := fmt.Sprintf("config: resources.observability.%s[%d]", key, i)
 
 		switch {
 		case m.Name == "":
@@ -586,18 +596,18 @@ func validateObservability(o *ObservabilityConfig, clusterCount int) []error {
 					"so results are limited to the requested cluster", field,
 			))
 		}
-		for key, label := range map[string]string{
+		for labelKey, label := range map[string]string{
 			"clusterLabel":   m.ClusterLabel,
 			"namespaceLabel": m.NamespaceLabel,
 			"objectLabel":    m.ObjectLabel,
 		} {
 			if label != "" && !promLabelNameRe.MatchString(label) {
-				errs = append(errs, fmt.Errorf("%s.%s %q is not a valid Prometheus label name", field, key, label))
+				errs = append(errs, fmt.Errorf("%s.%s %q is not a valid Prometheus label name", field, labelKey, label))
 			}
-			if _, collides := o.Labels[label]; label != "" && collides {
+			if _, collides := labels[label]; label != "" && collides {
 				errs = append(errs, fmt.Errorf(
 					"%s.%s %q also appears in resources.observability.labels; it would duplicate a matcher in every query",
-					field, key, label,
+					field, labelKey, label,
 				))
 			}
 		}
@@ -607,13 +617,13 @@ func validateObservability(o *ObservabilityConfig, clusterCount int) []error {
 }
 
 // MetricsWithoutClusterLabel returns the names of the metrics whose queries
-// are not limited to one cluster. It returns nil when observability is
-// disabled.
+// are not limited to one cluster, with function metrics as
+// "functionMetrics.<name>". It returns nil when observability is disabled.
 //
 // Validate requires clusterLabel only when more than one cluster is
 // configured, because a Prometheus that serves a single cluster usually has no
 // cluster label to match. The backend cannot tell whether queryURL is such a
-// server or one shared with other clusters, where a Capp with the same
+// server or one shared with other clusters, where an object with the same
 // namespace and name elsewhere would match too. The caller logs these names at
 // startup so the operator can check.
 func (o *ObservabilityConfig) MetricsWithoutClusterLabel() []string {
@@ -624,6 +634,11 @@ func (o *ObservabilityConfig) MetricsWithoutClusterLabel() []string {
 	for _, m := range o.Metrics {
 		if m.ClusterLabel == "" {
 			names = append(names, m.Name)
+		}
+	}
+	for _, m := range o.FunctionMetrics {
+		if m.ClusterLabel == "" {
+			names = append(names, "functionMetrics."+m.Name)
 		}
 	}
 	return names

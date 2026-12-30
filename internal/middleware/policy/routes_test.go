@@ -79,6 +79,8 @@ func TestRoutesLookup(t *testing.T) {
 		{http.MethodDelete, policyNamespaceRoute, policy.Administration, true},
 		{http.MethodGet, policyNamespaceRoute + "/capps/:name/metrics", policy.Denied, true},
 		{http.MethodGet, policyNamespaceRoute + "/capps/:name/metrics/:metric", policy.Denied, true},
+		{http.MethodGet, policyNamespaceRoute + "/cfunc/functions/:name/metrics", policy.Denied, true},
+		{http.MethodGet, policyNamespaceRoute + "/cfunc/functions/:name/metrics/:metric", policy.Denied, true},
 		{http.MethodGet, "/api/v1/clusters/prod/namespaces/team-a/secrets", policy.Denied, false},
 		{http.MethodGet, "/unknown", policy.Denied, false},
 	} {

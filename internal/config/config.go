@@ -334,8 +334,8 @@ type ResourcesConfig struct {
 	Secrets       ResourceToggle    `mapstructure:"secrets"`
 	Imagebuilds   ImageBuildsConfig `mapstructure:"imagebuilds"`
 
-	// Observability configures the Capp metrics endpoints served by the
-	// capps handler. It is not a handler toggle of its own.
+	// Observability configures the metrics endpoints of the capps and
+	// cfuncfunctions handlers. It is not a handler toggle of its own.
 	Observability ObservabilityConfig `mapstructure:"observability"`
 
 	// Cfunc configures function as a service on Fission.
@@ -520,13 +520,13 @@ func (e CfuncConfig) SizeNames() []string {
 }
 
 // MetricsSelectorPlaceholder is replaced in every MetricsQuery.Query with the
-// label matchers that scope the query to one Capp, for example
+// label matchers that scope the query to one Capp or function, for example
 // `namespace="team-a",capp="web"`. It goes inside a vector selector's braces:
 // `rate(http_requests_total{$selector}[5m])`.
 const MetricsSelectorPlaceholder = "$selector"
 
-// ObservabilityConfig configures the per-Capp metrics endpoints. Callers
-// pick a metric by name; they never send PromQL.
+// ObservabilityConfig configures the metrics endpoints of Capps and cfunc
+// functions. Callers pick a metric by name; they never send PromQL.
 type ObservabilityConfig struct {
 	// Enabled toggles the metrics endpoints. Default: false.
 	Enabled bool `mapstructure:"enabled"`
@@ -541,6 +541,11 @@ type ObservabilityConfig struct {
 	// .../namespaces/{namespace}/capps/{name}/metrics/{metric}. At least one
 	// is required when enabled.
 	Metrics []MetricsQuery `mapstructure:"metrics"`
+
+	// FunctionMetrics are the queries served at
+	// .../namespaces/{namespace}/cfunc/functions/{name}/metrics/{metric}.
+	// Optional; those routes answer 501 when it is empty.
+	FunctionMetrics []MetricsQuery `mapstructure:"functionMetrics"`
 
 	// Labels are extra label matchers added to every query's selector, for
 	// example to pin a Prometheus shared by several environments.
@@ -587,7 +592,8 @@ type MetricsQuery struct {
 	// NamespaceLabel is the Prometheus label holding the namespace. Required.
 	NamespaceLabel string `mapstructure:"namespaceLabel"`
 
-	// ObjectLabel is the Prometheus label holding the Capp name. Required.
+	// ObjectLabel is the Prometheus label holding the Capp or function name.
+	// Required.
 	ObjectLabel string `mapstructure:"objectLabel"`
 }
 

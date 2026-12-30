@@ -137,6 +137,10 @@ data:
         {{- end }}
         metrics:
           {{- toYaml $obs.metrics | nindent 10 }}
+        {{- with $obs.functionMetrics }}
+        functionMetrics:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
       {{- end }}
       cappSizes:
         small:

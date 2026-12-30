@@ -61,7 +61,8 @@ info:
     lists, revision reads and Capp/cfunc function logs require viewer or editor. Reads include Secret
     payloads without field redaction. Mutations, and rollback require editor. Migration requires
     editor at both endpoints, even for copy-only and same-cluster requests.
-    Capp metrics APIs (`.../capps/{name}/metrics[/{metric}]`) are denied for every role.
+    Capp and cfunc function metrics APIs (`.../capps/{name}/metrics[/{metric}]`,
+    `.../cfunc/functions/{name}/metrics[/{metric}]`) are denied for every role.
     Disabled features remain disabled; no grant is implied for other operations.
 
     Namespace POST/PUT/PATCH/DELETE requires a configured operator user OR group,
@@ -4021,6 +4022,143 @@ paths:
                 $ref: '#/components/schemas/Error'
         "503":
           $ref: '#/components/responses/PolicyUnavailable'
+
+  /api/v1/clusters/{cluster}/namespaces/{namespace}/cfunc/functions/{name}/metrics:
+    get:
+      tags: [cfunc]
+      summary: List the metrics available for a cfunc function
+      description: |
+        Backend-policy mode denies this operation with 403 POLICY_DENIED,
+        without resource or Prometheus calls. The behavior below applies to Kubernetes mode.
+
+        Returns the metrics configured under `resources.observability.functionMetrics`.
+        The caller must be able to read the function. Returns 501 when
+        observability is disabled or no function metric is configured.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+      responses:
+        "200":
+          description: Configured metrics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetricListResponse'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          description: Function not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "501":
+          description: Observability is not enabled, or no function metric is configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          description: Cluster is currently unhealthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/clusters/{cluster}/namespaces/{namespace}/cfunc/functions/{name}/metrics/{metric}:
+    get:
+      tags: [cfunc]
+      summary: Query one metric for a cfunc function
+      description: |
+        Backend-policy mode denies this operation with 403 POLICY_DENIED,
+        without resource or Prometheus calls. The behavior below applies to Kubernetes mode.
+
+        Runs the configured PromQL for `metric`, scoped to this function's
+        namespace and name (and cluster, when the metric has a cluster label).
+        Callers never send PromQL.
+
+        A metric may group several lines (for example p50 and p95); each is
+        a separate query, run in parallel, returned in `series` in the order of
+        `legends`. If any line fails, the request fails with 502.
+
+        Without `start`, `end` and `step` this is an instant query at the
+        current time, the same instant for every line, and `resultType` is
+        usually `vector`. With all three it is a range query and `resultType`
+        is `matrix`. A range may hold at most 11000 points per series.
+      parameters:
+        - $ref: '#/components/parameters/clusterParam'
+        - $ref: '#/components/parameters/namespaceParam'
+        - $ref: '#/components/parameters/objectNameParam'
+        - name: metric
+          in: path
+          required: true
+          description: Metric name from the list endpoint.
+          schema:
+            type: string
+        - name: start
+          in: query
+          description: Range start, as RFC 3339 or a Unix timestamp in seconds.
+          schema:
+            type: string
+          example: "2026-11-10T10:00:00Z"
+        - name: end
+          in: query
+          description: Range end, as RFC 3339 or a Unix timestamp in seconds. Must be after start.
+          schema:
+            type: string
+          example: "2026-11-10T11:00:00Z"
+        - name: step
+          in: query
+          description: Resolution, as a duration (`30s`, `1m`) or a number of seconds.
+          schema:
+            type: string
+          example: "1m"
+      responses:
+        "200":
+          description: Query result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetricQueryResponse'
+        "400":
+          description: Invalid or incomplete range parameters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "401":
+          $ref: '#/components/responses/Unauthorized'
+        "403":
+          $ref: '#/components/responses/Forbidden'
+        "404":
+          description: Function or metric not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          $ref: '#/components/responses/InternalError'
+        "501":
+          description: Observability is not enabled, or no function metric is configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "502":
+          description: The Prometheus query failed (code `PROMETHEUS_QUERY_FAILED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "503":
+          description: Cluster is currently unhealthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /api/v1/clusters/{cluster}/configmaps:
     get:

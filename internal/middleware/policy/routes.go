@@ -140,6 +140,8 @@ func NewRoutes(metricsPath string) (*Routes, error) {
 		// Logs are read with the backend credential bound to the authorized
 		// namespace (Target.Pods), like every other namespace read.
 		declaration{method: http.MethodGet, path: functionPath + "/logs", rule: read},
+		declaration{method: http.MethodGet, path: functionPath + "/metrics", rule: Rule{Category: Denied}},
+		declaration{method: http.MethodGet, path: functionPath + "/metrics/:metric", rule: Rule{Category: Denied}},
 	)
 	cappPath := namespacePath + "/capps/:name"
 	declarations = append(declarations,

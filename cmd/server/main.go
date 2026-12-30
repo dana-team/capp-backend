@@ -142,7 +142,7 @@ func main() {
 	}
 	registry.Register(poolHandler)
 	if functionsEnabled {
-		functionHandler, err := functionhandler.New(cfg.Resources.Cfunc, cfg.Clusters)
+		functionHandler, err := functionhandler.New(cfg.Resources.Cfunc, cfg.Clusters, cfg.Resources.Observability)
 		if err != nil {
 			logger.Fatal("failed to initialise cfunc functions handler", zap.Error(err))
 		}

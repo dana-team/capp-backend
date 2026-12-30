@@ -332,6 +332,8 @@ The full OpenAPI 3.1 spec is embedded in the binary and served at runtime:
 | `DELETE` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name` | ✓ | Delete a function with its package and triggers |
 | `POST` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/test` | ✓ | Call the function one time through one of its http triggers; 501 without `cfuncRouterURL` |
 | `GET` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/logs` | ✓ | Recent log lines of the pods that serve the function now |
+| `GET` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/metrics` | ✓ | List the metrics configured for functions; 501 when there are none |
+| `GET` | `/api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/metrics/:metric` | ✓ | Query one metric of a function; instant, or a range with `start`, `end` and `step` |
 | `GET` | `/healthz` | — | Liveness probe |
 | `GET` | `/readyz` | — | Readiness probe (≥1 healthy cluster; backend-policy also requires its initial policy/namespace sync) |
 | `GET` | `/metrics` | — | Prometheus metrics (if enabled) |
