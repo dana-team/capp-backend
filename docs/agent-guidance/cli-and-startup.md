@@ -43,6 +43,7 @@ internal/
     capps/                      # Capps ResourceCommand: get/list/create/update/delete/migrate/rollback/rollout/drift
     capprevisions/              # CappRevisions ResourceCommand: get only
     imagebuilds/                # ImageBuilds ResourceCommand: get/create/update/delete/rebuild/migrate/drift
+    cfunc/                      # pools and functions ResourceCommands (one generic handler), function invoke/logs, flavors, poolsizes
     driftcmd/                   # --on-drift and drift revert/accept, shared by the resources that have a desired state
   apierrors/                    # Canonical error types
 pkg/api/                        # REST API DTOs (capps, namespaces, configmaps, secrets, boundcapps, clusters, cfunc, common); no imports, shared by server, cappctl and capp-mcp
@@ -83,6 +84,13 @@ cappctl update   imagebuilds <name> -f FILE [--on-drift accept|revert]
 cappctl rebuild  imagebuilds <name> --tag TAG
 cappctl migrate  imagebuilds <name> --target-cluster C --target-namespace N [--delete-source] [-y]
 cappctl delete   imagebuilds <name>
+cappctl get      flavors | poolsizes
+cappctl get      pools|functions [name] [-A]
+cappctl create   pools|functions <name> -f FILE
+cappctl update   pools|functions <name> -f FILE
+cappctl delete   pools|functions <name> [-y]
+cappctl invoke   functions <name> [-X METHOD] [-d BODY|@FILE] [-H "Name: value"] [--trigger T]
+cappctl logs     functions <name> [--lines N]
 ```
 
 **Global flags:** `--server`, `--token`, `--cluster`, `--namespace`, `--context`, `--output` (table|wide|json|yaml), `--insecure`

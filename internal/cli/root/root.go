@@ -166,18 +166,22 @@ func New(state *State, registry *resource.Registry) *cobra.Command {
 
 	rebuildCmd := &cobra.Command{Use: "rebuild", Short: "Request a resource rebuild", Args: cobra.MinimumNArgs(1)}
 
+	invokeCmd := &cobra.Command{Use: "invoke", Short: "Call a resource and print its answer", Args: cobra.MinimumNArgs(1)}
+	logsCmd := &cobra.Command{Use: "logs", Short: "Print the recent logs of a resource", Args: cobra.MinimumNArgs(1)}
+
 	driftCmd, revertCmd, acceptCmd := newDriftCommand(state)
 
 	registry.MountAll(getCmd, createCmd, updateCmd, deleteCmd, migrateCmd, rollbackCmd, rolloutCmd)
 	registry.MountDrift(revertCmd, acceptCmd)
 	registry.MountRotate(rotateCmd)
 	registry.MountRebuild(rebuildCmd)
+	registry.MountInvoke(invokeCmd)
+	registry.MountLogs(logsCmd)
 	root.AddCommand(getCmd, createCmd, updateCmd, deleteCmd, migrateCmd, rollbackCmd, rolloutCmd, driftCmd)
-	if rebuildCmd.HasSubCommands() {
-		root.AddCommand(rebuildCmd)
-	}
-	if rotateCmd.HasSubCommands() {
-		root.AddCommand(rotateCmd)
+	for _, optional := range []*cobra.Command{rebuildCmd, rotateCmd, invokeCmd, logsCmd} {
+		if optional.HasSubCommands() {
+			root.AddCommand(optional)
+		}
 	}
 
 	return root
