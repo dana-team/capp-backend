@@ -2700,6 +2700,12 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
 
+    BadRequest:
+      description: The request body or a parameter is invalid (BAD_REQUEST).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     Unauthorized:
       description: Missing, invalid, expired or explicitly rejected credentials; backend-policy OpenShift/passthrough also reject empty/anonymous identities with UNAUTHORIZED and "request is not authenticated". Unavailable reviewers return 503 instead. In LDAP mode, invalid bearer tokens report "request is not authenticated" and expired tokens report "token has expired", both with code UNAUTHORIZED.
       content:
