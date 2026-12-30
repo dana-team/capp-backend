@@ -63,6 +63,7 @@ func TestImageBuildToolSet(t *testing.T) {
 		{"imagebuild_create", "POST", base, map[string]any{"cluster": "cluster", "namespace": "ns", "name": "build", "spec": intent.Spec}, wantBody},
 		{"imagebuild_update", "PUT", base + "/build", map[string]any{"cluster": "cluster", "namespace": "ns", "name": "build", "spec": intent.Spec}, wantBody},
 		{"imagebuild_rebuild", "POST", base + "/build/rebuild", map[string]any{"cluster": "cluster", "namespace": "ns", "name": "build", "tag": "v1"}, map[string]any{"tag": "v1"}},
+		{"imagebuild_migrate", "POST", base + "/build/migrate", map[string]any{"cluster": "cluster", "namespace": "ns", "name": "build", "targetCluster": "c2", "targetNamespace": "ns2", "deleteSource": true}, map[string]any{"targetCluster": "c2", "targetNamespace": "ns2", "deleteSource": true}},
 		{"imagebuild_delete", "DELETE", base + "/build", map[string]any{"cluster": "cluster", "namespace": "ns", "name": "build"}, nil},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
@@ -119,7 +120,7 @@ func TestImageBuildToolSetErrors(t *testing.T) {
 func TestImageBuildToolsRegistration(t *testing.T) {
 	want := []string{
 		"imagebuild_create", "imagebuild_delete", "imagebuild_get",
-		"imagebuild_list", "imagebuild_rebuild", "imagebuild_update",
+		"imagebuild_list", "imagebuild_migrate", "imagebuild_rebuild", "imagebuild_update",
 	}
 
 	session := connectServer(t, Config{Backend: Backend{BaseURL: "http://unused"}})

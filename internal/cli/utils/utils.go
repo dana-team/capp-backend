@@ -2,6 +2,7 @@ package utils
 
 import (
 	"fmt"
+	"io"
 	"time"
 )
 
@@ -28,4 +29,16 @@ func Age(createdAt string) string {
 	default:
 		return fmt.Sprintf("%dd", int(d.Hours()/24))
 	}
+}
+
+// Confirm writes prompt to w, reads one word from in and reports whether it was y or Y.
+func Confirm(in io.Reader, w io.Writer, prompt string) bool {
+	fmt.Fprintf(w, "%s [y/N] ", prompt) //nolint:errcheck
+	var answer string
+	fmt.Fscan(in, &answer) //nolint:errcheck
+	if answer != "y" && answer != "Y" {
+		fmt.Fprintln(w, "Aborted.") //nolint:errcheck
+		return false
+	}
+	return true
 }

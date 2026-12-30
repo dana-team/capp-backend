@@ -186,7 +186,7 @@ func (h *handler) RegisterDeleteCommand(parent *cobra.Command) {
 			name := args[0]
 			if !skipConfirm {
 				prompt := fmt.Sprintf("Delete robot %q in namespace %q on cluster %q? Its token stops working at once.", name, ns, cluster)
-				if !confirm(cmd.InOrStdin(), cmd.OutOrStdout(), prompt) {
+				if !utils.Confirm(cmd.InOrStdin(), cmd.OutOrStdout(), prompt) {
 					return nil
 				}
 			}
@@ -227,7 +227,7 @@ func (h *handler) RegisterRotateCommand(parent *cobra.Command) {
 			if !skipConfirm {
 				// The prompt goes to stderr: stdout carries only the token.
 				prompt := fmt.Sprintf("Rotate robot %q in namespace %q on cluster %q? Its current token stops working at once.", name, ns, cluster)
-				if !confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), prompt) {
+				if !utils.Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(), prompt) {
 					return nil
 				}
 			}
@@ -293,18 +293,6 @@ func (h *handler) render(w io.Writer, items []apitypes.Robot, raw any) error {
 		output.PrintTable(w, tableCols, items, false)
 	}
 	return nil
-}
-
-// confirm writes prompt to w, reads one word from in and reports whether it was y or Y.
-func confirm(in io.Reader, w io.Writer, prompt string) bool {
-	fmt.Fprintf(w, "%s [y/N] ", prompt) //nolint:errcheck
-	var answer string
-	fmt.Fscan(in, &answer) //nolint:errcheck
-	if answer != "y" && answer != "Y" {
-		fmt.Fprintln(w, "Aborted.") //nolint:errcheck
-		return false
-	}
-	return true
 }
 
 // completeRobotNames completes robot names from the active context's cluster

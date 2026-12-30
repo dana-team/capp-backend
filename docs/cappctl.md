@@ -815,8 +815,14 @@ cappctl get imagebuilds -A
 cappctl get imagebuilds app-build -o yaml
 cappctl update imagebuilds app-build -f imagebuild.yaml
 cappctl rebuild imagebuilds app-build --tag release-1
+cappctl migrate imagebuilds app-build --target-cluster west --target-namespace team-b [--delete-source] [-y]
+cappctl drift revert|accept imagebuilds app-build [-y]
 cappctl delete imagebuilds app-build
 ```
+
+`migrate` copies the ImageBuild, or moves it with `--delete-source`, which asks for confirmation unless you pass `-y`. Two ImageBuilds of one cluster cannot share an output image repository, so within a cluster only a move works. The referenced Secrets are not copied; create them at the destination. The backend refuses an ImageBuild that has no finished build or a pending one, and one that uses `onPush` or `gitWebhook`.
+
+With [desired state](desired-state.md) enabled, an update of an ImageBuild that was changed outside the API fails and lists the differences. Repeat it with `--on-drift accept` or `--on-drift revert`. The file replaces the whole configuration either way. `get imagebuilds -o wide` has a `DRIFT` column.
 
 Create the `app-build-webhook` Secret in the ImageBuild namespace with the `token` key set to a random webhook token. Send requests to `/api/v1/clusters/<cluster>/namespaces/<namespace>/imagebuilds/app-build/git-webhook` with that token in `X-Gitlab-Token` and a JSON body such as `{"tag":"release-1"}`. Standard GitLab push payloads do not contain this top-level `tag` field; use a webhook payload template or an intermediary that supplies the intended output tag. Capp reads the referenced Secret when a webhook arrives. This reference is separate from `onPush`, which configures the Image Builder Operator webhook; the two trigger modes cannot be enabled together.
 

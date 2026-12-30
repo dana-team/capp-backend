@@ -46,6 +46,11 @@ type imageBuildRebuildInput struct {
 	Tag string `json:"tag" jsonschema:"the output image tag for the rebuild"`
 }
 
+type imageBuildMigrateInput struct {
+	imageBuildNamedInput
+	imagebuilds.MigrateRequest
+}
+
 type imageBuildDeleteOutput struct {
 	Deleted bool `json:"deleted"`
 	common.DeleteResponse
@@ -124,6 +129,17 @@ func (ImageBuildToolSet) Register(s *mcp.Server, be *Backend) {
 			return nil, nil, err
 		}
 		out, err := c.Rebuild(ctx, in.Name, in.Tag)
+		return nil, out, err
+	})
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "imagebuild_migrate", Annotations: destructive("Migrate ImageBuild", false),
+		Description: "Copy an ImageBuild to another cluster or namespace. When deleteSource is true the original is removed after the copy, which is irreversible. The Secrets it names are not copied, so they must exist at the destination. The backend refuses (409) an ImageBuild that has no finished build or a pending one, one that uses onPush or gitWebhook, and a destination cluster where another ImageBuild has the same output image repository; within one cluster only a move (deleteSource true) therefore works.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in imageBuildMigrateInput) (*mcp.CallToolResult, imagebuilds.MigrateResponse, error) {
+		c, err := imageBuildClient(ctx, be, in.imageBuildTarget)
+		if err != nil {
+			return nil, imagebuilds.MigrateResponse{}, err
+		}
+		out, err := c.Migrate(ctx, in.Name, in.MigrateRequest)
 		return nil, out, err
 	})
 	mcp.AddTool(s, &mcp.Tool{
