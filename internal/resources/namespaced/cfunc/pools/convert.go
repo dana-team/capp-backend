@@ -596,12 +596,15 @@ func FromK8s(env *fissionv1.Environment, catalog *Catalog) PoolResponse {
 // PUT is a full replace, so a client that sends a response back must carry
 // the custom resources and build settings in a field the request has;
 // otherwise they would silently fall back to the defaults.
+//
+// Build settings are left out while custom builds are off: they can only be
+// left over from an earlier configuration, and a PUT would refuse them.
 func advancedFromK8s(env *fissionv1.Environment, resp PoolResponse, catalog *Catalog) *Advanced {
 	advanced := Advanced{}
 	if resp.Size == "" {
 		advanced.Resources = resp.Resources
 	}
-	if flavor, ok := catalog.cfg.Flavors[resp.Flavor]; ok && env.Spec.Builder.Image != "" {
+	if flavor, ok := catalog.cfg.Flavors[resp.Flavor]; ok && catalog.cfg.AllowCustomBuild && env.Spec.Builder.Image != "" {
 		image, command := flavorBuildSettings(flavor, catalog.cfg)
 		if env.Spec.Builder.Image != image {
 			advanced.BuildImage = env.Spec.Builder.Image

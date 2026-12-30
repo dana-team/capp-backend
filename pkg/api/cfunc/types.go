@@ -113,9 +113,9 @@ type PoolResponse struct {
 	Env       []EnvVar      `json:"env,omitempty"`
 
 	// Advanced holds what the pool has beyond its flavor and size: custom
-	// resources, and a build image or command that is not the flavor's. It
-	// is set only then, so that a client can send the response back in a
-	// PUT without losing them.
+	// resources and, when the backend allows custom builds, a build image or
+	// command that is not the flavor's. It is set only then, so that a client
+	// can send the response back in a PUT without losing them.
 	Advanced *Advanced `json:"advanced,omitempty"`
 
 	Version                       int    `json:"version"`

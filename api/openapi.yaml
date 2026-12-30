@@ -719,7 +719,7 @@ components:
         advanced:
           allOf:
             - $ref: '#/components/schemas/CfuncAdvanced'
-          description: What the pool has beyond its flavor and size, which is custom resources, or a build image or command that is not the flavor's. Present only then. Send it back in a PUT to keep those values, because PUT is a full replace.
+          description: What the pool has beyond its flavor and size, which is custom resources, or a build image or command that is not the flavor's. Present only then. The build settings are left out unless the backend sets resources.cfunc.allowCustomBuild, so sending the response back applies the flavor's current ones; builder shows the ones in use. Send it back in a PUT to keep those values, because PUT is a full replace.
         version:
           type: integer
           format: int32
