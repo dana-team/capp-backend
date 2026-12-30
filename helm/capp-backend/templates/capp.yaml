@@ -13,6 +13,10 @@ metadata:
   namespace: {{ .Values.namespace }}
   annotations:
     rcs.dana.io/rollout-on-bound-resource-change: "true"
+    # These must be on the Capp itself: the operator copies the Capp's annotations to the
+    # Knative revision template and drops the ones set on configurationSpec.template.
+    checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
   labels:
     {{- include "capp-backend.labels" . | nindent 4 }}
 spec:
@@ -23,9 +27,6 @@ spec:
   configurationSpec:
     template:
       metadata:
-        annotations:
-          checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-          checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
         labels:
           {{- include "capp-backend.selectorLabels" . | nindent 10 }}
       spec:
