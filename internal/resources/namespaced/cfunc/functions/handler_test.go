@@ -259,6 +259,18 @@ func TestCreate_Rejected(t *testing.T) {
 			errContain: "inside the repository",
 		},
 		{
+			name:       "entrypoint in its former place",
+			mutate:     func(r *FunctionRequest) { r.MovedEntrypoint = "main.handle" },
+			wantStatus: http.StatusBadRequest,
+			errContain: "send it as source.entrypoint",
+		},
+		{
+			name:       "entrypoint with white space",
+			mutate:     func(r *FunctionRequest) { r.Source.Entrypoint = "main handle" },
+			wantStatus: http.StatusBadRequest,
+			errContain: "source.entrypoint must be",
+		},
+		{
 			name:       "timeout above the maximum",
 			mutate:     func(r *FunctionRequest) { r.TimeoutSeconds = new(301) },
 			wantStatus: http.StatusBadRequest,

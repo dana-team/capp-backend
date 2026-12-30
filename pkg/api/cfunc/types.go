@@ -150,7 +150,8 @@ const (
 	TriggerTypeCron = "cron"
 )
 
-// FunctionSource names the code of a function in a git repository.
+// FunctionSource names the code of a function in a git repository and how
+// the runtime loads it.
 type FunctionSource struct {
 	// URL is the https URL of the repository. It must be under the git base
 	// URL of the backend, which holds the credential.
@@ -163,6 +164,10 @@ type FunctionSource struct {
 	// Path is the folder, or the one file, inside the repository that holds
 	// the function. Optional; defaults to the repository root.
 	Path string `json:"path,omitempty"`
+
+	// Entrypoint is the function inside the code that the runtime calls,
+	// relative to Path. Its form depends on the flavor of the pool. Optional.
+	Entrypoint string `json:"entrypoint,omitempty"`
 
 	// Build says whether Fission builds the code before it runs. Optional;
 	// defaults to true for a folder in a pool that has a build image, and to
@@ -253,9 +258,10 @@ type FunctionRequest struct {
 	// Source names the code in a git repository.
 	Source FunctionSource `json:"source"`
 
-	// Entrypoint is the function inside the code that the runtime calls. Its
-	// form depends on the flavor of the pool. Optional.
-	Entrypoint string `json:"entrypoint,omitempty"`
+	// MovedEntrypoint is the former place of Source.Entrypoint. It is read
+	// only to refuse it: ignored, a PUT from an older client would clear the
+	// stored entrypoint.
+	MovedEntrypoint string `json:"entrypoint,omitempty"`
 
 	// TimeoutSeconds is the longest time one request may take. Optional;
 	// defaults to 60.
@@ -310,7 +316,6 @@ type FunctionResponse struct {
 
 	Pool             string            `json:"pool"`
 	Source           FunctionSource    `json:"source"`
-	Entrypoint       string            `json:"entrypoint,omitempty"`
 	TimeoutSeconds   int               `json:"timeoutSeconds"`
 	SecretVolumes    []SecretVolume    `json:"secretVolumes,omitempty"`
 	ConfigMapVolumes []ConfigMapVolume `json:"configMapVolumes,omitempty"`
