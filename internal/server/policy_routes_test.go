@@ -80,12 +80,17 @@ func policyRegistry(t testing.TB, optional bool) *resources.Registry {
 	poolHandler, err := pools.New(config.CfuncConfig{})
 	require.NoError(t, err)
 	r.Register(poolHandler)
-	functionHandler, err := functions.New(config.CfuncConfig{
-		Functions: config.CfuncFunctionsConfig{Git: config.CfuncGitConfig{BaseURL: "https://git.example"}},
-	}, nil)
-	require.NoError(t, err)
-	r.Register(functionHandler)
+	r.Register(newFunctionsHandler(t, config.ObservabilityConfig{}))
 	return r
+}
+
+func newFunctionsHandler(t testing.TB, observability config.ObservabilityConfig) *functions.Handler {
+	t.Helper()
+	h, err := functions.New(config.CfuncConfig{
+		Functions: config.CfuncFunctionsConfig{Git: config.CfuncGitConfig{BaseURL: "https://git.example"}},
+	}, nil, observability)
+	require.NoError(t, err)
+	return h
 }
 
 // newCappsHandler builds a capps handler for policy tests, failing the test

@@ -19,6 +19,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/config"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/cfunc/pools"
+	"github.com/dana-team/capp-backend/internal/resources/namespaced/metrics"
 	fissionv1 "github.com/fission/fission/pkg/apis/core/v1"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/sync/errgroup"
@@ -65,15 +66,20 @@ type Handler struct {
 	fetcher    CodeFetcher
 	routerURLs map[string]string
 	testClient *http.Client
+	metrics    *metrics.Service
 }
 
 // New returns a ready-to-use function Handler. It fails when the git base
-// URL does not parse, which config.Validate already rejects, so this is a
-// startup-time error.
-func New(cfg config.CfuncConfig, clusters []config.ClusterConfig) (*Handler, error) {
+// URL or the Prometheus URL does not parse, which config.Validate already
+// rejects, so this is a startup-time error.
+func New(cfg config.CfuncConfig, clusters []config.ClusterConfig, observability config.ObservabilityConfig) (*Handler, error) {
 	fetcher, err := cfuncsource.New(cfg.Functions.Git)
 	if err != nil {
 		return nil, err
+	}
+	service, err := metrics.New(observability, observability.FunctionMetrics)
+	if err != nil {
+		return nil, fmt.Errorf("building prometheus client: %w", err)
 	}
 	routerURLs := make(map[string]string, len(clusters))
 	for _, cluster := range clusters {
@@ -86,6 +92,7 @@ func New(cfg config.CfuncConfig, clusters []config.ClusterConfig) (*Handler, err
 		fetcher:    fetcher,
 		routerURLs: routerURLs,
 		testClient: newTestClient(),
+		metrics:    service,
 	}, nil
 }
 
@@ -106,6 +113,8 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 	ns.DELETE("/:name", h.delete)
 	ns.POST("/:name/test", h.test)
 	ns.GET("/:name/logs", h.logs)
+	ns.GET("/:name/metrics", h.listMetrics)
+	ns.GET("/:name/metrics/:metric", h.queryMetric)
 }
 
 // listAll handles GET /api/v1/clusters/:cluster/cfunc/functions

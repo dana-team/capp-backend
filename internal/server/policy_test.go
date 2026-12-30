@@ -108,11 +108,10 @@ func TestBackendPolicyDeniedAPIs(t *testing.T) {
 	r := policyRouter(t, policyIdentity("editor"), mgr, requestpolicy.Target{ExecutionClient: &clientThatMustNotRun{t: t}}, zap.NewNop())
 	group := r.Group("/api/v1/clusters/:cluster")
 	nshandler.New(zap.NewNop()).RegisterRoutes(group)
-	newCappsHandler(t, nil, config.ObservabilityConfig{
-		Enabled:  true,
-		QueryURL: prometheus.URL,
-		Metrics:  []config.MetricsQuery{{Name: "cpu", Type: "gauge", Query: "up{$selector}", NamespaceLabel: "namespace", ObjectLabel: "capp"}},
-	}).RegisterRoutes(group)
+	metrics := []config.MetricsQuery{{Name: "cpu", Type: "gauge", Query: "up{$selector}", NamespaceLabel: "namespace", ObjectLabel: "name"}}
+	observability := config.ObservabilityConfig{Enabled: true, QueryURL: prometheus.URL, Metrics: metrics, FunctionMetrics: metrics}
+	newCappsHandler(t, nil, observability).RegisterRoutes(group)
+	newFunctionsHandler(t, observability).RegisterRoutes(group)
 	for _, tt := range []struct{ method, path string }{
 		{http.MethodPost, "/namespaces"},
 		{http.MethodPut, "/namespaces/team-a"},
@@ -121,6 +120,8 @@ func TestBackendPolicyDeniedAPIs(t *testing.T) {
 		{http.MethodGet, "/namespaces/team-a/capps/app/metrics"},
 		{http.MethodGet, "/namespaces/team-a/capps/app/metrics/cpu"},
 		{http.MethodGet, "/namespaces/team-a/capps/app/metrics/cpu?start=1&end=2&step=1"},
+		{http.MethodGet, "/namespaces/team-a/cfunc/functions/fn/metrics"},
+		{http.MethodGet, "/namespaces/team-a/cfunc/functions/fn/metrics/cpu"},
 	} {
 		t.Run(tt.method+tt.path, func(t *testing.T) {
 			w := policyRequest(r, tt.method, "/api/v1/clusters/c1"+tt.path, "{}")

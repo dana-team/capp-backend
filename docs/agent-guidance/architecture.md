@@ -23,7 +23,7 @@ Backend-policy mode (LDAP, OpenShift or passthrough) installs a global chain fro
 
 ### API Routes
 
-> The `auth + cluster` annotations and permission-review descriptions below describe Kubernetes authorization mode. Backend-policy uses the global classification/role table, operator-only namespace mutations, and policy-filtered discovery. Capp metrics APIs are denied in that mode.
+> The `auth + cluster` annotations and permission-review descriptions below describe Kubernetes authorization mode. Backend-policy uses the global classification/role table, operator-only namespace mutations, and policy-filtered discovery. Capp and function metrics APIs are denied in that mode.
 
 > **Rule:** Every route change or addition must also update `api/openapi.yaml`. Use the `gin-openapi-sync` skill to regenerate it when you have it (it is a user-level skill, not part of this repo); otherwise edit the spec by hand. No test checks the spec against the registered routes, so drift is only caught in review.
 
@@ -78,6 +78,7 @@ GET    /api/v1/clusters/:cluster/cfunc/functions       (auth + cluster) — list
        /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions[/:name]   (CRUD) — one object = Fission Function + Package + triggers
 POST   /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/test  (auth + cluster) — one call through an http trigger to clusters[].cfuncRouterURL; 501 without it
 GET    /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/logs  (auth + cluster) — tail of the pods that serve the function now; viewer or editor in backend-policy mode
+GET    /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/metrics[/:metric]  (auth + cluster) — like the Capp metrics routes, from resources.observability.functionMetrics; 501 if none is configured; Function read is the authz check
 ```
 
 ### Key Patterns

@@ -93,7 +93,7 @@ Here `C` is `/api/v1/clusters/:cluster` and `N` is `C/namespaces/:namespace`.
 | POST resource collections; PUT/DELETE resource objects | editor |
 | Capp revision rollback | editor |
 | Capp migration | editor at source **and** destination, even for copy-only or same-cluster requests |
-| Capp metrics APIs (`.../capps/:name/metrics[/:metric]`) | Denied, even for operators/editors; no Prometheus calls |
+| Capp and cfunc function metrics APIs (`.../capps/:name/metrics[/:metric]`, `.../cfunc/functions/:name/metrics[/:metric]`) | Denied, even for operators/editors; no Prometheus calls |
 | cfunc function test call (`.../cfunc/functions/:name/test`) | editor |
 | Capp log stream (`.../capps/:name/logs`) | viewer or editor; pods are watched and logs read with the backend credential, refused outside the authorized namespace |
 | cfunc function logs (`.../cfunc/functions/:name/logs`) | viewer or editor; pod logs are read with the backend credential, refused outside the authorized namespace |
@@ -105,7 +105,7 @@ Here `C` is `/api/v1/clusters/:cluster` and `N` is `C/namespaces/:namespace`.
 
 Viewer reads include **Secret payloads** exposed by the existing API. There is no per-object ACL or field redaction. Disabling a resource route does not disable supporting operations of another enabled API: migration still copies managed Secrets and ConfigMaps. Review these compound operations before adoption.
 
-Health/readiness, API docs/assets, size definitions, authentication endpoints and the configured monitoring metrics endpoint remain public as registered. Monitoring metrics are distinct from denied Capp metrics. Disabled features stay disabled; unclassified operations receive no grant. Transport-only CORS preflight can return 204 without executing a handler.
+Health/readiness, API docs/assets, size definitions, authentication endpoints and the configured monitoring metrics endpoint remain public as registered. Monitoring metrics are distinct from denied Capp and function metrics. Disabled features stay disabled; unclassified operations receive no grant. Transport-only CORS preflight can return 204 without executing a handler.
 
 Nonoperators see only eligible namespaces and clusters with visible namespaces. After provider verification succeeds, global cluster discovery omits targets with missing or initially unsynchronized stores and returns 200 with an empty `items` array when none are visible. Scoped discovery still returns 503 when required observations are unavailable; a fully observed but invisible cluster detail returns 404. Eligible unhealthy clusters may appear with `healthy: false`, while resource routes retain target-health checks. Operators can discover their configured clusters without synchronized observations and managed, nonprotected namespaces inside the allowlist, including terminating namespaces for inspection.
 
@@ -264,7 +264,7 @@ Keep code evidence separate from a population qualification record. Record the d
 
 ## Manual cutover and rollback
 
-1. Compare required allows and denies against the API map, especially viewer Secret reads, editor workload creation, compound Git effects, both migration endpoints, operator-only administration and excluded Capp metrics features. Stay on Kubernetes mode if this model cannot preserve the reviewed access boundaries.
+1. Compare required allows and denies against the API map, especially viewer Secret reads, editor workload creation, compound Git effects, both migration endpoints, operator-only administration and excluded Capp and function metrics features. Stay on Kubernetes mode if this model cannot preserve the reviewed access boundaries.
 2. Review existing direct user tokens/RoleBindings and workload service accounts/admission restrictions. Remove or restrict unrelated access explicitly where necessary: application policies neither revoke direct Kubernetes access nor remove privileges available to a workload. Keep backend identities and signing keys inaccessible to user workloads.
 3. Provision protected storage, backend credentials and consolidated grants on every target. Label intended namespaces, create policies and configure operator/allowlist/restriction settings consistently.
 4. Validate the chosen build in a deployment before routing traffic: test role/target denials despite sufficient execution permissions, operator recovery, token rotation, observation convergence on every replica, and ordinary resource/Git/migration workflows.

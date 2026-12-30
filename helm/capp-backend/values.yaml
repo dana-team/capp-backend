@@ -172,6 +172,18 @@ config:
       #         query: histogram_quantile(0.50, sum by (le) (rate(kn_serving_invocation_duration_seconds_bucket{$selector}[5m])))
       #       - legend: p95
       #         query: histogram_quantile(0.95, sum by (le) (rate(kn_serving_invocation_duration_seconds_bucket{$selector}[5m])))
+      # Optional metrics of cfunc functions, in the same format. Fission's
+      # router and executor export them, and the Prometheus must scrape both.
+      # See config/config.yaml for errors, latency and cold starts.
+      functionMetrics: []
+      # functionMetrics:
+      #   - name: calls
+      #     description: Function calls per second
+      #     type: counter
+      #     unit: requests/s
+      #     namespaceLabel: function_namespace
+      #     objectLabel: function_name
+      #     query: sum(rate(fission_function_calls_total{$selector}[5m]))
     cappSizes:
       small:
         requests:

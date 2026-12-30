@@ -364,6 +364,12 @@ resources:
             query: "histogram_quantile(0.95, sum by (le) (rate(lat_bucket{$selector}[5m])))"
         namespaceLabel: "namespace"
         objectLabel: "capp"
+    functionMetrics:
+      - name: "calls"
+        query: "sum(rate(fission_function_calls_total{$selector}[5m]))"
+        type: "counter"
+        namespaceLabel: "function_namespace"
+        objectLabel: "function_name"
     labels:
       environment: "production"
       app_version: "1.2.3"
@@ -389,6 +395,13 @@ func TestLoad_ObservabilityFromFile(t *testing.T) {
 		{Legend: "p50", Query: "histogram_quantile(0.5, sum by (le) (rate(lat_bucket{$selector}[5m])))"},
 		{Legend: "p95", Query: "histogram_quantile(0.95, sum by (le) (rate(lat_bucket{$selector}[5m])))"},
 	}, o.Metrics[1].Series)
+	assert.Equal(t, []MetricsQuery{{
+		Name:           "calls",
+		Query:          "sum(rate(fission_function_calls_total{$selector}[5m]))",
+		Type:           "counter",
+		NamespaceLabel: "function_namespace",
+		ObjectLabel:    "function_name",
+	}}, o.FunctionMetrics)
 	assert.Equal(t, map[string]string{
 		"environment": "production",
 		"app_version": "1.2.3",
@@ -539,6 +552,12 @@ func TestValidateObservability_ClusterLabelWithMultipleClusters(t *testing.T) {
 
 	o.Metrics[0].ClusterLabel = "cluster"
 	assert.Empty(t, validateObservability(&o, 2))
+
+	// Both lists may use the same name: they are served on different routes.
+	o.FunctionMetrics = []MetricsQuery{metric}
+	errs = validateObservability(&o, 2)
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0].Error(), "resources.observability.functionMetrics[0].clusterLabel is required when more than one cluster is configured")
 }
 
 func TestMetricsWithoutClusterLabel(t *testing.T) {
@@ -549,8 +568,12 @@ func TestMetricsWithoutClusterLabel(t *testing.T) {
 			{Name: "latency", ClusterLabel: "cluster"},
 			{Name: "memory"},
 		},
+		FunctionMetrics: []MetricsQuery{
+			{Name: "calls"},
+			{Name: "errors", ClusterLabel: "cluster"},
+		},
 	}
-	assert.Equal(t, []string{"cpu-usage", "memory"}, o.MetricsWithoutClusterLabel())
+	assert.Equal(t, []string{"cpu-usage", "memory", "functionMetrics.calls"}, o.MetricsWithoutClusterLabel())
 
 	o.Enabled = false
 	assert.Empty(t, o.MetricsWithoutClusterLabel(), "disabled observability reports nothing")
@@ -769,6 +792,11 @@ func TestValidate_Observability(t *testing.T) {
 			name:          "invalid extra label name",
 			observability: ObservabilityConfig{Enabled: true, QueryURL: queryURL, Labels: map[string]string{"bad-name": "x"}, Metrics: []MetricsQuery{valid()}},
 			errContain:    "resources.observability.labels key \"bad-name\" is not a valid Prometheus label name",
+		},
+		{
+			name:          "function metric without the selector",
+			observability: ObservabilityConfig{Enabled: true, QueryURL: queryURL, Metrics: []MetricsQuery{valid()}, FunctionMetrics: with(func(m *MetricsQuery) { m.Query = "sum(up)" })},
+			errContain:    "resources.observability.functionMetrics[0].query must contain $selector",
 		},
 	}
 

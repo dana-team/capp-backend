@@ -27,5 +27,37 @@ config:
           namespaceLabel: k8s_namespace_name
           objectLabel: kn_service_name
           query: sum(rate(kn_serving_invocation_duration_seconds_count{$selector}[1m]))
+      functionMetrics:
+        - name: calls
+          description: Function calls per second
+          type: counter
+          unit: requests/s
+          query: sum(rate(fission_function_calls_total{$selector}[5m]))
+          namespaceLabel: function_namespace
+          objectLabel: function_name
+        - name: errors
+          description: Calls answered with status 400 or above, per second
+          type: counter
+          unit: requests/s
+          query: sum(rate(fission_function_errors_total{$selector}[5m]))
+          namespaceLabel: function_namespace
+          objectLabel: function_name
+        - name: latency
+          description: Time until the function responds
+          type: histogram
+          unit: seconds
+          series:
+            - legend: p50
+              query: histogram_quantile(0.50, sum by (le) (rate(fission_function_overhead_seconds_bucket{$selector}[5m])))
+            - legend: p95
+              query: histogram_quantile(0.95, sum by (le) (rate(fission_function_overhead_seconds_bucket{$selector}[5m])))
+          namespaceLabel: function_namespace
+          objectLabel: function_name
+        - name: cold-starts
+          description: Cold starts in the last 5 minutes
+          type: counter
+          query: sum(increase(fission_function_cold_starts_total{$selector}[5m]))
+          namespaceLabel: function_namespace
+          objectLabel: function_name
 secret:
   observabilityQueryURL: http://vm-query.monitoring.svc:8428

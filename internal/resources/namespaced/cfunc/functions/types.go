@@ -14,6 +14,8 @@
 //	DELETE /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name
 //	POST   /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/test
 //	GET    /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/logs
+//	GET    /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/metrics
+//	GET    /api/v1/clusters/:cluster/namespaces/:namespace/cfunc/functions/:name/metrics/:metric
 //
 // A function always runs on Fission's pool manager, in a pool of its own
 // namespace. The backend clones the repository with the credential in its
