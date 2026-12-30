@@ -782,7 +782,7 @@ components:
           example: main
         path:
           type: string
-          description: Folder, or one file, inside the repository that holds the function. Defaults to the repository root. The code must be at most 256 KiB as it is stored (the zip archive for code that is built, the file itself for one file that is not), with no symbolic links.
+          description: Folder inside the repository that holds the function. A file is refused with 400; send its folder and name the file in entrypoint. Defaults to the repository root. The code must be at most 256 KiB as it is stored (the zip archive for code that is built, the file itself for a folder with one file that is not), with no symbolic links.
           example: shop
         entrypoint:
           type: string
@@ -790,7 +790,7 @@ components:
           example: main.handle
         build:
           type: boolean
-          description: Whether Fission builds the code before it runs. Defaults to true for a folder in a pool that has a build image, and to false for one file, which is loaded as it is. A compiled language needs true also for one file. True needs a pool with a build image. A response always carries the value.
+          description: Whether Fission builds the code before it runs. Defaults to true in a pool that has a build image and to false in any other pool. Send false for code with no dependencies and nothing to compile. True needs a pool with a build image. A response always carries the value.
         commit:
           type: string
           readOnly: true

@@ -73,12 +73,9 @@ type Archive struct {
 	// Zip holds the folder as a zip archive with paths relative to the folder.
 	Zip []byte
 
-	// SingleFile holds the content of the only file when the path names one
+	// SingleFile holds the content of the only file when the folder holds one
 	// file or a folder with exactly one, and is nil otherwise.
 	SingleFile []byte
-
-	// IsFile is true when the path names one file, not a folder.
-	IsFile bool
 
 	// Commit is the full hash of the commit the code was read from.
 	Commit string
@@ -125,7 +122,7 @@ func (f *Fetcher) CheckURL(repoURL string) error {
 	return nil
 }
 
-// CleanPath returns the path of the folder or file in the form the repository is read with:
+// CleanPath returns the path of the folder in the form the repository is read with:
 // relative, slash-separated, "" for the root. It returns an InputError for a
 // path that leaves the repository.
 func CleanPath(folder string) (string, error) {
@@ -138,7 +135,7 @@ func CleanPath(folder string) (string, error) {
 	}
 	for _, segment := range strings.Split(trimmed, "/") {
 		if segment == ".." || segment == "." || segment == "" || segment == ".git" {
-			return "", inputErrorf("source.path %q must be a file or a folder inside the repository", folder)
+			return "", inputErrorf("source.path %q must be a folder inside the repository", folder)
 		}
 	}
 	return trimmed, nil
@@ -150,7 +147,7 @@ func CleanPath(folder string) (string, error) {
 //
 // The archive is bounded only by maxSourceBytes of files. The caller checks
 // the size of what it stores, because that is the zip for code that is built
-// and the file itself for one file that is not.
+// and the file itself for a folder with one file that is not.
 func (f *Fetcher) Fetch(ctx context.Context, repoURL, ref, folder string) (*Archive, error) {
 	if err := f.CheckURL(repoURL); err != nil {
 		return nil, err
@@ -254,8 +251,7 @@ type sourceFile struct {
 	executable bool
 }
 
-// archiveFolder zips folder of tree with entries in name order. folder can
-// also name one file, which gives an archive of that file alone.
+// archiveFolder zips folder of tree with entries in name order.
 func archiveFolder(tree billy.Filesystem, folder, commit string) (*Archive, error) {
 	root := folder
 	if root == "" {
@@ -263,26 +259,18 @@ func archiveFolder(tree billy.Filesystem, folder, commit string) (*Archive, erro
 	}
 	info, err := tree.Lstat(root)
 	if err != nil {
-		return nil, inputErrorf("source.path %q is not a file or a folder of the repository at commit %s", folder, commit)
+		return nil, inputErrorf("source.path %q is not a folder of the repository at commit %s", folder, commit)
 	}
 
 	var files []sourceFile
 	var total int64
-	isFile := false
 	switch {
 	case info.IsDir():
 		if err := collectFiles(tree, root, "", &files, &total); err != nil {
 			return nil, err
 		}
-	case info.Mode().IsRegular() && info.Size() <= maxSourceBytes:
-		content, err := readFile(tree, root)
-		if err != nil {
-			return nil, err
-		}
-		files = []sourceFile{{name: path.Base(root), content: content, executable: info.Mode()&0o100 != 0}}
-		isFile = true
 	case info.Mode().IsRegular():
-		return nil, inputErrorf("source.path %q holds more than %d bytes", folder, maxSourceBytes)
+		return nil, fileError(folder)
 	default:
 		return nil, inputErrorf("source.path %q is a symbolic link or a special file, which a function cannot hold", folder)
 	}
@@ -312,11 +300,20 @@ func archiveFolder(tree billy.Filesystem, folder, commit string) (*Archive, erro
 		return nil, fmt.Errorf("close the archive: %w", err)
 	}
 
-	archive := &Archive{Zip: buffer.Bytes(), Commit: commit, IsFile: isFile}
+	archive := &Archive{Zip: buffer.Bytes(), Commit: commit}
 	if len(files) == 1 {
 		archive.SingleFile = files[0].content
 	}
 	return archive, nil
+}
+
+// fileError refuses a path that names a file and says what to send instead.
+func fileError(file string) error {
+	parent := path.Dir(file)
+	if parent == "." {
+		return inputErrorf("source.path %q is a file; it must be a folder: leave it out for the repository root and name the file in source.entrypoint", file)
+	}
+	return inputErrorf("source.path %q is a file; it must be a folder: use %q and name the file in source.entrypoint", file, parent)
 }
 
 func collectFiles(tree billy.Filesystem, dir, relative string, files *[]sourceFile, total *int64) error {
