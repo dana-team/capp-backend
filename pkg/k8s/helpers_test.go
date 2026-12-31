@@ -77,7 +77,11 @@ func TestIsOpenShift_500_ReturnsError(t *testing.T) {
 }
 
 func TestIsOpenShift_HTTPClientError(t *testing.T) {
-	cfg := &rest.Config{Host: "http://192.0.2.1:1"}
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler) // Close the connection without sending a response.
+	}))
+	defer srv.Close()
+	cfg := &rest.Config{Host: srv.URL}
 	_, err := IsOpenShift(context.Background(), cfg)
 	assert.Error(t, err)
 }
