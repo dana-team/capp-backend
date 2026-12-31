@@ -283,7 +283,8 @@ type KafkaQueue struct {
 	// BootstrapServers are the broker addresses, each as host:port.
 	BootstrapServers []string `json:"bootstrapServers"`
 
-	// ConsumerGroup is the group that remembers which messages were read.
+	// ConsumerGroup is the group that remembers which messages were read: 1 to
+	// 249 letters, digits, dots, underscores or hyphens.
 	// Defaults to <cluster>.<namespace>.<function>.<trigger>. The last three
 	// names cannot contain a dot, so two triggers never share a default.
 	ConsumerGroup string `json:"consumerGroup,omitempty"`

@@ -31,6 +31,7 @@ internal/
       configmaps/               # ConfigMap CRUD handler (dana.io/capp-managed=true filter on list)
       cfunc/pools/              # cfunc pool CRUD (Fission Environments); flavor/size → images/resources from config (opt-in)
       cfunc/functions/          # cfunc function CRUD, test call, logs (Fission Function + Package + HTTP/Time triggers) (opt-in)
+      cfunc/queuekinds/         # What differs between queue trigger brokers (Kafka): validation, defaults, Fission metadata, credentials Secret check
       containerspec/            # Env-var and CPU/memory conversion shared by capps and cfunc pools
       secrets/                  # Secret CRUD handler
   cli/                          # cappctl CLI packages (no Gin/K8s imports)

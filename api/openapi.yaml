@@ -904,7 +904,7 @@ components:
           example: ["kafka-1.example:9092", "kafka-2.example:9092"]
         consumerGroup:
           type: string
-          description: Group that remembers which messages were read. Defaults to <cluster>.<namespace>.<function>.<trigger>.
+          description: Group that remembers which messages were read. 1 to 249 letters, digits, dots, underscores or hyphens. Defaults to <cluster>.<namespace>.<function>.<trigger>.
         offsetResetPolicy:
           type: string
           enum: [earliest, latest]
