@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,11 +47,6 @@ func TestValidate(t *testing.T) {
 		{name: "missing source URL", edit: func(s *imageBuildSpec) { s.Source.Git.URL = "" }},
 		{name: "unsupported build file mode", edit: func(s *imageBuildSpec) { s.BuildFile.Mode = "Auto" }},
 		{name: "invalid output reference", edit: func(s *imageBuildSpec) { s.Output.Image = "not an image" }},
-		{name: "on push without rebuild", edit: func(s *imageBuildSpec) { s.OnPush = &onPush{} }},
-		{name: "on push requires secret name and key", edit: func(s *imageBuildSpec) {
-			s.Rebuild = &rebuild{Mode: "OnPush"}
-			s.OnPush = &onPush{WebhookSecretName: "hook"}
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := valid
@@ -88,15 +84,7 @@ func TestToResponseExcludesUnrelatedStatus(t *testing.T) {
 	condition, ok := conditions[0].(map[string]any)
 	require.True(t, ok)
 	assert.NotContains(t, condition, "secretData")
-	onPush, ok := got.Status["onPush"].(map[string]any)
-	require.True(t, ok)
-	assert.NotContains(t, onPush, "secretData")
-	pending, ok := onPush["pending"].([]any)
-	require.True(t, ok)
-	event, ok := pending[0].(map[string]any)
-	require.True(t, ok)
-	assert.NotContains(t, event, "secretData")
-	assert.NotContains(t, onPush, "completedEventKeys")
+	assert.NotContains(t, got.Status, "onPush")
 	assert.NotContains(t, got.Status, "secretData")
 	source, ok := got.Spec["source"].(map[string]any)
 	require.True(t, ok)
@@ -106,11 +94,37 @@ func TestToResponseExcludesUnrelatedStatus(t *testing.T) {
 	output, ok := got.Spec["output"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "push", output["pushSecret"])
-	specOnPush, ok := got.Spec["onPush"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "hook", specOnPush["webhookSecretName"])
-	assert.Equal(t, "token", specOnPush["webhookSecretKey"])
-	assert.NotContains(t, specOnPush, "webhookSecretRef")
+	assert.NotContains(t, got.Spec, "onPush")
+}
+
+func TestCreateRejectsNativePushConfiguration(t *testing.T) {
+	for _, field := range []string{`"onPush":{"webhookSecretName":"hook","webhookSecretKey":"token"}`, `"rebuild":{"mode":"OnPush"}`} {
+		t.Run(field, func(t *testing.T) {
+			engine, k8sClient := imageBuildEngine(t)
+			body := `{"name":"build","spec":{"source":{"type":"Git","git":{"url":"https://example.test/repo.git"}},"buildFile":{"mode":"Present"},"output":{"image":"registry.example.test/team/app"},` + field + `}}`
+			w := testutil.ServeHTTP(engine, http.MethodPost, "/namespaces/team-a/imagebuilds", strings.NewReader(body))
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Error(t, k8sClient.Get(t.Context(), client.ObjectKey{Namespace: "team-a", Name: "build"}, newObject("team-a", "build")))
+		})
+	}
+}
+
+func TestUpdateRejectsExistingNativePushConfiguration(t *testing.T) {
+	for _, field := range []string{"onPush", "rebuild"} {
+		t.Run(field, func(t *testing.T) {
+			existing := imageBuild("build", "registry.example.test/team/app")
+			require.NoError(t, unstructured.SetNestedMap(existing.Object, map[string]any{"mode": "OnPush"}, "spec", field))
+			engine, k8sClient := imageBuildEngine(t, existing)
+			body := `{"spec":{"source":{"type":"Git","git":{"url":"https://example.test/repo.git"}},"buildFile":{"mode":"Present"},"output":{"image":"registry.example.test/team/app"}}}`
+			w := testutil.ServeHTTP(engine, http.MethodPut, "/namespaces/team-a/imagebuilds/build", strings.NewReader(body))
+			require.Equal(t, http.StatusConflict, w.Code)
+			actual := newObject("team-a", "build")
+			require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(actual), actual))
+			_, found, err := unstructured.NestedMap(actual.Object, "spec", field)
+			require.NoError(t, err)
+			require.True(t, found)
+		})
+	}
 }
 
 func TestCreateRejectsDuplicateOutput(t *testing.T) {
@@ -224,6 +238,48 @@ func TestImageBuildDesiredStateAndRollback(t *testing.T) {
 	}
 	if image := nestedOutputImage(t, live); image != "registry.example.test/team/app" {
 		t.Errorf("restored output image = %q, want configured image", image)
+	}
+}
+
+func TestImageBuildRevertRejectsNativePushConfiguration(t *testing.T) {
+	for _, field := range []string{"onPush", "rebuild"} {
+		for _, missing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/missing=%t", field, missing), func(t *testing.T) {
+				engine, k8sClient, _ := trackedImageBuildEngine(t)
+				path := "/api/v1/clusters/c1/namespaces/team-a/imagebuilds"
+				body := `{"name":"build","spec":{"source":{"type":"Git","git":{"url":"https://example.test/repo.git"}},"buildFile":{"mode":"Present"},"output":{"image":"registry.example.test/team/app"}}}`
+				require.Equal(t, http.StatusCreated, engine.Post(path, strings.NewReader(body)).Code)
+				live := newObject("team-a", "build")
+				require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(live), live))
+				value := map[string]any{"mode": "OnPush"}
+				if field == "onPush" {
+					value = map[string]any{"webhookSecretRef": map[string]any{"name": "hook", "key": "token"}}
+				}
+				require.NoError(t, unstructured.SetNestedMap(live.Object, value, "spec", field))
+				require.NoError(t, k8sClient.Update(t.Context(), live))
+				observed := trackingtest.Drift(t, engine.Get(path+"/build"))
+				require.Equal(t, http.StatusOK, engine.PostJSON(path+"/build/drift/accept", trackingtest.Action(observed)).Code)
+				if missing {
+					require.NoError(t, k8sClient.Delete(t.Context(), live))
+				} else {
+					unstructured.RemoveNestedField(live.Object, "spec", field)
+					require.NoError(t, k8sClient.Update(t.Context(), live))
+				}
+				observed = trackingtest.Drift(t, engine.Get(path+"/build"))
+				w := engine.PostJSON(path+"/build/drift/revert", trackingtest.Action(observed))
+				require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+				actual := newObject("team-a", "build")
+				err := k8sClient.Get(t.Context(), client.ObjectKeyFromObject(actual), actual)
+				if missing {
+					require.True(t, apierrorsk8s.IsNotFound(err))
+					return
+				}
+				require.NoError(t, err)
+				_, found, err := unstructured.NestedFieldNoCopy(actual.Object, "spec", field)
+				require.NoError(t, err)
+				require.False(t, found)
+			})
+		}
 	}
 }
 

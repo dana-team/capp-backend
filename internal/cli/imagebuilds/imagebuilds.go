@@ -82,7 +82,7 @@ func (h *handler) registerWrite(parent *cobra.Command, update bool) {
 	if update {
 		verb = "Replace"
 	}
-	cmd := &cobra.Command{Use: useWithName, Aliases: h.Aliases(), Short: verb + " ImageBuild intent from a JSON or YAML file", Long: verb + " ImageBuild intent from a JSON or YAML file containing name and spec. Update replaces the entire spec, clearing omitted fields. Secret references contain names only. OnPush and annotation rebuild requests are mutually exclusive; OnPush pins the source revision and output tag to the pushed commit SHA.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: useWithName, Aliases: h.Aliases(), Short: verb + " ImageBuild intent from a JSON or YAML file", Long: verb + " ImageBuild intent from a JSON or YAML file containing name and spec. Update replaces the entire spec, clearing omitted fields. Secret references contain names only.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := h.target()
 		if err != nil {
 			return err
@@ -131,7 +131,7 @@ func (h *handler) RegisterDeleteCommand(parent *cobra.Command) {
 // RegisterRebuildCommand attaches the separate rebuild action.
 func (h *handler) RegisterRebuildCommand(parent *cobra.Command) {
 	var tag string
-	cmd := &cobra.Command{Use: useWithName, Aliases: h.Aliases(), Short: "Request an ImageBuild rebuild", Long: "Request a rebuild with an output tag. Acceptance does not mean the build has started or completed. OnPush and annotation rebuild requests are mutually exclusive; OnPush pins source revision and output tag to the pushed commit SHA.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: useWithName, Aliases: h.Aliases(), Short: "Request an ImageBuild rebuild", Long: "Request a rebuild with an output tag. Acceptance does not mean the build has started or completed.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := h.target()
 		if err != nil {
 			return err

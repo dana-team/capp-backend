@@ -93,6 +93,28 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
+func TestCreateRejectsUnknownIntentFields(t *testing.T) {
+	for _, tc := range []struct{ name, field string }{
+		{name: "spec", field: "  unknown: value\n"},
+		{name: "nested source", field: "  source:\n    contextDirr: app\n"},
+		{name: "native onPush", field: "  onPush: {}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "intent.yaml")
+			if err := os.WriteFile(file, []byte("spec:\n"+tc.field), 0600); err != nil {
+				t.Fatal(err)
+			}
+			h := &handler{state: &root.State{Client: client.New("http://127.0.0.1:1", "", false), Cluster: "cluster", Namespace: "team"}}
+			cmd := &cobra.Command{Use: "create", SilenceErrors: true, SilenceUsage: true}
+			h.RegisterCreateCommand(cmd)
+			cmd.SetArgs([]string{"imagebuilds", "app", "-f", file})
+			if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "unknown field") {
+				t.Fatalf("expected unknown field error, got %v", err)
+			}
+		})
+	}
+}
+
 func TestListCommand(t *testing.T) {
 	var method, path string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

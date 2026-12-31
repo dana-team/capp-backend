@@ -16,9 +16,7 @@ type Request struct {
 type Spec struct {
 	Source     Source      `json:"source"`
 	BuildFile  BuildFile   `json:"buildFile"`
-	Rebuild    *Rebuild    `json:"rebuild,omitempty"`
 	Output     Output      `json:"output"`
-	OnPush     *OnPush     `json:"onPush,omitempty"`
 	GitWebhook *GitWebhook `json:"gitWebhook,omitempty"`
 }
 
@@ -38,18 +36,9 @@ type BuildFile struct {
 	Mode string `json:"mode"`
 }
 
-type Rebuild struct {
-	Mode string `json:"mode"`
-}
-
 type Output struct {
 	Image      string `json:"image"`
 	PushSecret string `json:"pushSecret,omitempty"`
-}
-
-type OnPush struct {
-	WebhookSecretName string `json:"webhookSecretName"`
-	WebhookSecretKey  string `json:"webhookSecretKey"`
 }
 
 // GitWebhook selects the namespace Secret used to authenticate Capp webhook deliveries.

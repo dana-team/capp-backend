@@ -90,7 +90,7 @@ func (ImageBuildToolSet) Register(s *mcp.Server, be *Backend) {
 		out, err := c.Get(ctx, in.Name)
 		return nil, out, err
 	})
-	const intentDescription = " Secret fields contain names only, never Secret values. onPush and annotation rebuild requests are mutually exclusive; OnPush pins the build source revision and output tag to the pushed commit SHA. Success acknowledges accepted intent, not a build outcome or Capp rollout."
+	const intentDescription = " Secret fields contain names only, never Secret values. Success acknowledges accepted intent, not a build outcome or Capp rollout."
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "imagebuild_create", Annotations: additive("Create ImageBuild", false),
 		Description: "Create an ImageBuild with durable intent." + intentDescription,
@@ -117,7 +117,7 @@ func (ImageBuildToolSet) Register(s *mcp.Server, be *Backend) {
 	})
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "imagebuild_rebuild", Annotations: additive("Request ImageBuild rebuild", false),
-		Description: "Request a rebuild with an output tag. Success acknowledges acceptance only, not build start or completion. onPush and annotation rebuild requests are mutually exclusive; OnPush pins the build source revision and output tag to the pushed commit SHA.",
+		Description: "Request a rebuild with an output tag. Success acknowledges acceptance only, not build start or completion.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in imageBuildRebuildInput) (*mcp.CallToolResult, map[string]any, error) {
 		c, err := imageBuildClient(ctx, be, in.imageBuildTarget)
 		if err != nil {

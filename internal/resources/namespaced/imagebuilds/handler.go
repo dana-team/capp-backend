@@ -78,7 +78,7 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 	group.DELETE("/:name", h.delete)
 	group.POST("/:name/rebuild", h.rebuild)
 	group.POST("/:name/migrate", h.migrate)
-	tracking.Actions{Tracker: h.tracker, Kind: desiredstate.KindImageBuild, New: func() client.Object { return newObject("", "") }}.Register(group)
+	tracking.Actions{Tracker: h.tracker, Kind: desiredstate.KindImageBuild, New: func() client.Object { return newObject("", "") }, ValidateRevert: validateNoNativePush}.Register(group)
 }
 
 // RegisterWebhookRoute registers the token-authenticated GitLab ingress route.
@@ -156,9 +156,7 @@ type (
 	source         = api.Source
 	gitSource      = api.GitSource
 	buildFile      = api.BuildFile
-	rebuild        = api.Rebuild
 	output         = api.Output
-	onPush         = api.OnPush
 )
 
 type response = api.Response
@@ -232,13 +230,31 @@ func (h *Handler) get(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+func bindRequest(c *gin.Context) (request, error) {
+	var input struct {
+		Name string `json:"name"`
+		Spec struct {
+			api.Spec
+			OnPush  json.RawMessage `json:"onPush"`
+			Rebuild json.RawMessage `json:"rebuild"`
+		} `json:"spec"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		return request{}, err
+	}
+	if input.Spec.OnPush != nil || input.Spec.Rebuild != nil {
+		return request{}, fmt.Errorf("native onPush and rebuild configuration is unsupported")
+	}
+	return request{Name: input.Name, Spec: input.Spec.Spec}, nil
+}
+
 func (h *Handler) create(c *gin.Context) {
 	k8sClient := namespaced.ExtractClient(c)
 	if k8sClient == nil {
 		return
 	}
-	var req request
-	if err := c.ShouldBindJSON(&req); err != nil {
+	req, err := bindRequest(c)
+	if err != nil {
 		apierrors.Respond(c, apierrors.NewBadRequest("invalid request body"))
 		return
 	}
@@ -266,8 +282,8 @@ func (h *Handler) update(c *gin.Context) {
 	if k8sClient == nil {
 		return
 	}
-	var req request
-	if err := c.ShouldBindJSON(&req); err != nil {
+	req, err := bindRequest(c)
+	if err != nil {
 		apierrors.Respond(c, apierrors.NewBadRequest("invalid request body"))
 		return
 	}
@@ -281,6 +297,10 @@ func (h *Handler) update(c *gin.Context) {
 		if apierrorsk8s.IsNotFound(err) {
 			err = apierrors.NewNotFound("ImageBuild", name)
 		}
+		apierrors.Respond(c, err)
+		return
+	}
+	if err := validateNoNativePush(current); err != nil {
 		apierrors.Respond(c, err)
 		return
 	}
@@ -304,6 +324,19 @@ func (h *Handler) update(c *gin.Context) {
 	resp.Warnings = warnings
 	resp.Drift = h.tracker.Inspect(c, imageBuildRef(c, updated.GetNamespace(), updated.GetName()), updated)
 	c.JSON(http.StatusOK, resp)
+}
+
+func validateNoNativePush(object client.Object) error {
+	build, ok := object.(*unstructured.Unstructured)
+	if !ok {
+		return apierrors.NewInternal(fmt.Errorf("expected ImageBuild object, got %T", object))
+	}
+	for _, field := range []string{"onPush", "rebuild"} {
+		if _, found, _ := unstructured.NestedFieldNoCopy(build.Object, "spec", field); found {
+			return apierrors.NewConflict("cannot write an ImageBuild with native onPush configuration")
+		}
+	}
+	return nil
 }
 
 func (h *Handler) delete(c *gin.Context) {
@@ -472,20 +505,8 @@ func validate(spec imageBuildSpec) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("output.image must be a valid image reference")
 	}
-	if spec.Rebuild != nil && spec.Rebuild.Mode != "OnPush" {
-		return "", fmt.Errorf("rebuild.mode must be OnPush")
-	}
-	if (spec.Rebuild != nil) != (spec.OnPush != nil) {
-		return "", fmt.Errorf("rebuild and onPush must be configured together")
-	}
-	if spec.OnPush != nil && (spec.OnPush.WebhookSecretName == "" || spec.OnPush.WebhookSecretKey == "") {
-		return "", fmt.Errorf("onPush requires webhookSecretName and webhookSecretKey")
-	}
 	if spec.GitWebhook != nil && (spec.GitWebhook.SecretName == "" || spec.GitWebhook.SecretKey == "") {
 		return "", fmt.Errorf("gitWebhook requires secretName and secretKey")
-	}
-	if spec.GitWebhook != nil && spec.OnPush != nil {
-		return "", fmt.Errorf("gitWebhook cannot be combined with onPush")
 	}
 	return targetImage, nil
 }
@@ -527,12 +548,6 @@ func toSpec(spec imageBuildSpec) map[string]any {
 		"buildFile": map[string]any{"mode": spec.BuildFile.Mode},
 		"output":    output,
 	}
-	if spec.Rebuild != nil {
-		result["rebuild"] = map[string]any{"mode": spec.Rebuild.Mode}
-	}
-	if spec.OnPush != nil {
-		result["onPush"] = map[string]any{"webhookSecretRef": map[string]any{nameField: spec.OnPush.WebhookSecretName, "key": spec.OnPush.WebhookSecretKey}}
-	}
 	return result
 }
 
@@ -569,9 +584,6 @@ func toResponse(object *unstructured.Unstructured) response {
 		}
 		safeStatus["conditions"] = safeConditions
 	}
-	if onPush, ok := status["onPush"].(map[string]any); ok {
-		safeStatus["onPush"] = safeOnPushStatus(onPush)
-	}
 	return response{Name: object.GetName(), Namespace: object.GetNamespace(), Spec: safeSpec(spec, object.GetAnnotations()), Status: safeStatus}
 }
 
@@ -583,9 +595,6 @@ func safeSpec(spec map[string]any, annotations map[string]string) map[string]any
 	if buildFile, ok := spec["buildFile"].(map[string]any); ok {
 		safe["buildFile"] = filterMap(buildFile, "mode")
 	}
-	if rebuild, ok := spec["rebuild"].(map[string]any); ok {
-		safe["rebuild"] = filterMap(rebuild, "mode")
-	}
 	if output, ok := spec["output"].(map[string]any); ok {
 		safeOutput := filterMap(output, "image")
 		if secret, ok := output["pushSecret"].(map[string]any); ok {
@@ -594,14 +603,6 @@ func safeSpec(spec map[string]any, annotations map[string]string) map[string]any
 			}
 		}
 		safe["output"] = safeOutput
-	}
-	if onPush, ok := spec["onPush"].(map[string]any); ok {
-		if secret, ok := onPush["webhookSecretRef"].(map[string]any); ok {
-			safe["onPush"] = map[string]any{
-				"webhookSecretName": secret[nameField],
-				"webhookSecretKey":  secret["key"],
-			}
-		}
 	}
 	if webhook := webhookconfig.GitWebhookFromAnnotations(annotations); webhook != nil {
 		safe["gitWebhook"] = webhook
@@ -633,28 +634,4 @@ func filterMap(input map[string]any, keys ...string) map[string]any {
 		}
 	}
 	return filtered
-}
-
-func safeOnPushStatus(status map[string]any) map[string]any {
-	safe := filterMap(status, "triggerCounter")
-	if event, ok := status["lastReceived"].(map[string]any); ok {
-		safe["lastReceived"] = safePushEvent(event)
-	}
-	if events, ok := status["pending"].([]any); ok {
-		pending := make([]any, 0, len(events))
-		for _, event := range events {
-			if fields, ok := event.(map[string]any); ok {
-				pending = append(pending, safePushEvent(fields))
-			}
-		}
-		safe["pending"] = pending
-	}
-	if run, ok := status["lastTriggeredBuildRun"].(map[string]any); ok {
-		safe["lastTriggeredBuildRun"] = filterMap(run, nameField, "commitSHA", "triggeredAt")
-	}
-	return safe
-}
-
-func safePushEvent(event map[string]any) map[string]any {
-	return filterMap(event, "ref", "commitSHA", "receivedAt")
 }
