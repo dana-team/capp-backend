@@ -62,18 +62,13 @@ func TestValidateGitWebhook(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		webhook *api.GitWebhook
-		onPush  *onPush
-		rebuild *rebuild
 	}{
 		{name: "missing name", webhook: &api.GitWebhook{SecretKey: "token"}},
 		{name: "missing key", webhook: &api.GitWebhook{SecretName: "hook"}},
-		{name: "conflicting trigger", webhook: &api.GitWebhook{SecretName: "hook", SecretKey: "token"}, onPush: &onPush{WebhookSecretName: "operator", WebhookSecretKey: "token"}, rebuild: &rebuild{Mode: "OnPush"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := valid
 			spec.GitWebhook = tc.webhook
-			spec.OnPush = tc.onPush
-			spec.Rebuild = tc.rebuild
 			if _, err := validate(spec); err == nil {
 				t.Fatal("validate accepted invalid webhook configuration")
 			}

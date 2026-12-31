@@ -1794,22 +1794,12 @@ components:
           required: [mode]
           properties:
             mode: {type: string, enum: [Present, Absent]}
-        rebuild:
-          type: object
-          properties:
-            mode: {type: string, enum: [OnPush]}
         output:
           type: object
           required: [image]
           properties:
             image: {type: string, minLength: 1, description: Writable repository without a tag or digest}
             pushSecret: {type: string, description: Secret name only}
-        onPush:
-          type: object
-          required: [webhookSecretName, webhookSecretKey]
-          properties:
-            webhookSecretName: {type: string}
-            webhookSecretKey: {type: string}
         gitWebhook:
           type: object
           description: Namespace Secret reference used for Capp Git webhook authentication; Secret values are never returned.
@@ -1842,10 +1832,6 @@ components:
           required: [mode]
           properties:
             mode: {type: string, enum: [Present, Absent]}
-        rebuild:
-          type: object
-          properties:
-            mode: {type: string, enum: [OnPush]}
         output:
           type: object
           required: [image]
@@ -1854,12 +1840,6 @@ components:
             pushSecret:
               type: string
               description: Secret name; Secret values are never returned.
-        onPush:
-          type: object
-          required: [webhookSecretName, webhookSecretKey]
-          properties:
-            webhookSecretName: {type: string}
-            webhookSecretKey: {type: string}
         gitWebhook:
           type: object
           description: Namespace Secret reference used for Capp Git webhook authentication; Secret values are never returned.
@@ -1884,7 +1864,6 @@ components:
             lastBuildRunRef: {type: string}
             buildRunCounter: {type: integer, format: int64}
             latestImage: {type: string}
-            onPush: {type: object, additionalProperties: true}
 
     ImageBuildList:
       type: object
