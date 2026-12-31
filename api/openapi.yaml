@@ -1283,7 +1283,13 @@ components:
           example: my-secret
         type:
           type: string
-          description: Kubernetes secret type. Defaults to Opaque if omitted.
+          description: |
+            Kubernetes secret type. Defaults to Opaque if omitted.
+            `cfunc.dana.io/kafka-credentials` holds the login of a Kafka queue
+            trigger. It has exactly the keys `sasl` (empty, `plaintext`,
+            `scram_sha256` or `scram_sha512`), `username`, `password`, `tls`
+            (`enable` or `disable`), `ca` (always empty), `cert` and `key`. An
+            unused key is empty.
           example: Opaque
         data:
           type: object
@@ -4345,7 +4351,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/SecretResponse'
         "400":
-          description: Invalid request body.
+          description: Invalid request body, or data that does not fit a `cfunc.dana.io/kafka-credentials` Secret. The message names the key.
           content:
             application/json:
               schema:
@@ -4618,7 +4624,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/SecretResponse'
         "400":
-          description: Invalid request body.
+          description: Invalid request body, or data that does not fit a `cfunc.dana.io/kafka-credentials` Secret. The message names the key.
           content:
             application/json:
               schema:
