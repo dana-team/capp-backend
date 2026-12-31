@@ -19,6 +19,7 @@ import (
 	"github.com/dana-team/capp-backend/internal/resources/listfilter"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced"
 	"github.com/dana-team/capp-backend/internal/resources/namespaced/boundcapps"
+	"github.com/dana-team/capp-backend/internal/resources/namespaced/cfunc/queuekinds"
 	"github.com/dana-team/capp-backend/internal/resources/tracking"
 	"github.com/dana-team/capp-backend/pkg/api/drift"
 	"github.com/gin-gonic/gin"
@@ -242,6 +243,10 @@ func (h *Handler) create(c *gin.Context) {
 		Type: secretType,
 		Data: data,
 	}
+	if err := checkCredentials(secret); err != nil {
+		apierrors.Respond(c, apierrors.NewBadRequest(err.Error()))
+		return
+	}
 
 	write := h.tracker.Begin(c, tracking.Ref(c, desiredstate.KindSecret, namespace, secret.Name))
 	if err := k8sClient.Create(c.Request.Context(), secret); err != nil {
@@ -312,6 +317,14 @@ func (h *Handler) update(c *gin.Context) {
 	data := make(map[string][]byte, len(req.Data))
 	for k, v := range req.Data {
 		data[k] = []byte(v)
+	}
+
+	// Before the drift check, so the caller does not settle a drift for data
+	// that is refused anyway.
+	requested := &corev1.Secret{ObjectMeta: secret.ObjectMeta, Type: secret.Type, Data: data}
+	if err := checkCredentials(requested); err != nil {
+		apierrors.Respond(c, apierrors.NewBadRequest(err.Error()))
+		return
 	}
 
 	write := h.tracker.Begin(c, refOf(c))
@@ -393,6 +406,17 @@ func (h *Handler) delete(c *gin.Context) {
 		return
 	}
 	tracking.RespondDeleted(c, write.Delete(c, k8sClient, secret))
+}
+
+// checkCredentials checks a Secret whose type belongs to a queue trigger broker,
+// so broken credentials are refused here and not when the connector starts.
+// Other Secrets always pass.
+func checkCredentials(secret *corev1.Secret) error {
+	kind, ok := queuekinds.ForSecretType(string(secret.Type))
+	if !ok {
+		return nil
+	}
+	return kind.CheckSecret(secret)
 }
 
 // toResponse converts a corev1.Secret into its API response.
