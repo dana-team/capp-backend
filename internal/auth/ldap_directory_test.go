@@ -461,6 +461,7 @@ func TestLDAPDirectoryVerifyCancellation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(fmt.Sprintf("%s/deadline=%t", tc.stage, tc.deadline), func(t *testing.T) {
+			t.Parallel()
 			entered := make(chan struct{})
 			address := serveLDAP(t, stalledLDAPLogin(certificate, tc.stage, entered))
 			cfg := directoryConfig()

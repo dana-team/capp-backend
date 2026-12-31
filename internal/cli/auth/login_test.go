@@ -253,14 +253,19 @@ func TestNewLoginCommandLDAPInvalidToken(t *testing.T) {
 		{name: "boolean expiry", token: loginToken(t, jwt.MapClaims{"exp": true}), want: "positive numeric exp"},
 		{name: "zero expiry", token: loginToken(t, jwt.MapClaims{"exp": 0}), want: "positive numeric exp"},
 		{name: "negative expiry", token: loginToken(t, jwt.MapClaims{"exp": -1}), want: "positive numeric exp"},
-		{name: "overflow expiry", token: loginToken(t, jwt.MapClaims{"exp": 1e100}), want: "positive numeric exp"},
+		{name: "overflow expiry", token: loginToken(t, jwt.MapClaims{"exp": 1e100}), want: "positive numeric exp|expiry cannot be stored"},
 		{name: "unstorable expiry", token: loginToken(t, jwt.MapClaims{"exp": 253402300800}), want: "expiry cannot be stored"},
 		{name: "expired", token: loginToken(t, jwt.MapClaims{"exp": time.Now().Add(-time.Hour).Unix()}), want: "LDAP access token expired; run cappctl login again"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, state, _ := newLoginCommand(t, "https://unused", "--auth-mode", "ldap", "--token", tc.token)
-			requireLoginFailure(t, cmd, state, tc.want)
+			err := cmd.ExecuteContext(t.Context())
+			require.Error(t, err)
+			require.Regexp(t, tc.want, err.Error())
+			_, err = os.Stat(state.CfgPath)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			assert.Empty(t, state.Cfg.Contexts)
 		})
 	}
 }

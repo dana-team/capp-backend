@@ -181,8 +181,12 @@ func TestClusterManager_IsAnyHealthy(t *testing.T) {
 }
 
 func TestClusterManager_New_UnreachableClusterNotFatal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler) // Simulate a cluster that cannot complete requests.
+	}))
+	defer srv.Close()
 	cfgs := []config.ClusterConfig{
-		inlineClusterConfig("unreachable", "https://192.0.2.1:6443"),
+		inlineClusterConfig("unreachable", srv.URL),
 	}
 	mgr, err := New(cfgs, testScheme(t), testLogger())
 	require.NoError(t, err)
